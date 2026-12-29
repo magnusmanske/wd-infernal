@@ -35,6 +35,12 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// The port to listen on unless `WD_INFERNAL_PORT` says otherwise.
 const DEFAULT_PORT: u16 = 8000;
 
+/// Outgoing-call endpoints allow at most this many requests per window, per
+/// process.
+const RATE_LIMIT_MAX_REQUESTS: usize = 10;
+/// Sliding window for [`RATE_LIMIT_MAX_REQUESTS`].
+const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(1);
+
 #[derive(Deserialize)]
 struct Format {
     format: Option<String>,
@@ -429,7 +435,7 @@ impl Server {
     }
 
     fn router() -> Router {
-        let rate_limit = RateLimiter::new(10, Duration::from_secs(1));
+        let rate_limit = RateLimiter::new(RATE_LIMIT_MAX_REQUESTS, RATE_LIMIT_WINDOW);
 
         let rate_limited_cached = Router::new()
             .route("/referee/{item}", get(referee))

@@ -26,7 +26,7 @@ static WIKIDATA_API: OnceCell<Api> = OnceCell::const_new();
 static REST_API: LazyLock<Arc<RestApi>> =
     LazyLock::new(|| Arc::new(RestApi::wikidata().expect("Could not create RestApi")));
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemInfo {
     count: usize,
     local_page: Option<String>,

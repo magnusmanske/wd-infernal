@@ -5,7 +5,8 @@ use std::fmt::Write as _;
 use std::sync::LazyLock;
 use wikimisc::mysql_async::{Params, from_row, params, prelude::Queryable};
 
-static RE_INITIAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b([A-Z])\b\.? *").unwrap());
+static RE_INITIAL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\b([A-Z])\b\.? *").expect("initial letter regex"));
 
 /// At most this many items are looked at, and returned.
 const MAX_RESULTS: usize = 500;

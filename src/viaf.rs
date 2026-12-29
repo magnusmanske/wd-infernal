@@ -21,7 +21,7 @@ const USER_AGENT: &str = wikimisc::user_agent!(
     "https://wd-infernal.toolforge.org/; mailto:magnusmanske@toolforge.org"
 );
 
-#[derive(Debug, Clone, Serialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Default)]
 pub struct RecordId {
     pub code: String,
     pub id: String,
@@ -38,7 +38,7 @@ impl RecordId {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Record {
     pub id: String,
     pub label: String,

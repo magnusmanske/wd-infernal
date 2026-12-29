@@ -133,7 +133,7 @@ const BAD_PROP_STATEMENT: &[(&str, &str)] = &[
 
 type UniqueUrlCandidates = HashMap<String, UrlCandidate>;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 enum UrlType {
     WikiExternal,
     ExternalId,
@@ -148,7 +148,7 @@ struct EntityStatement {
     claim: Statement,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct UrlCandidate {
     url: String,
     url_type: UrlType,
