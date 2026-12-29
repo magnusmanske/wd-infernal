@@ -43,12 +43,13 @@ impl InitialSearch {
 					AND `lt`.`lt_title` = 'Q5'"#
         );
         let mut conn = database::wikidata().await?;
-        let results = conn
+        let mut results = conn
             .exec_iter(sql, items.to_vec())
             .await?
             .map_and_drop(from_row::<String>)
             .await?;
         drop(conn);
+        results.sort();
         Ok(results)
     }
 

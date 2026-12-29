@@ -1,6 +1,6 @@
 use crate::database;
 use anyhow::Result;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use wikimisc::entity_id::ItemId;
 use wikimisc::mysql_async::{Value, from_row, prelude::Queryable};
 
@@ -18,7 +18,7 @@ impl ChangeWiki {
         }
     }
 
-    pub async fn convert(&self, wiki_to: &str) -> Result<HashMap<String, String>> {
+    pub async fn convert(&self, wiki_to: &str) -> Result<BTreeMap<String, String>> {
         let wiki_to = Self::normalize_wiki(wiki_to);
         if self.wiki_from == wiki_to {
             return Ok(self
@@ -46,9 +46,9 @@ impl ChangeWiki {
         }
     }
 
-    async fn wd2site(&self, wiki_to: &str) -> Result<HashMap<String, String>> {
+    async fn wd2site(&self, wiki_to: &str) -> Result<BTreeMap<String, String>> {
         let mut conn = database::wikidata().await?;
-        let mut ret: HashMap<String, String> = HashMap::new();
+        let mut ret: BTreeMap<String, String> = BTreeMap::new();
         for chunk in self.titles.chunks(5000) {
             let item_ids = Self::item_ids(chunk);
             if item_ids.is_empty() {
@@ -75,10 +75,10 @@ impl ChangeWiki {
         Ok(ret)
     }
 
-    async fn site2wd(&self) -> Result<HashMap<String, String>> {
+    async fn site2wd(&self) -> Result<BTreeMap<String, String>> {
         let wiki_from = &self.wiki_from;
         let mut conn = database::wikidata().await?;
-        let mut ret: HashMap<String, String> = HashMap::new();
+        let mut ret: BTreeMap<String, String> = BTreeMap::new();
         for chunk in self.titles.chunks(5000) {
             let titles: Vec<String> = chunk.iter().map(|t| t.replace('_', " ")).collect();
             let placeholders: String = std::iter::repeat_n("?", titles.len())

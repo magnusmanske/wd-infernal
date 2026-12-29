@@ -2,7 +2,7 @@ use wikibase_rest_api::prelude::*;
 use wikibase_rest_api::property_value::PropertyValue;
 use wikimisc::date::Date;
 
-#[derive(Debug, Clone, Hash, PartialEq, Eq)]
+#[derive(Debug, Clone, Hash, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DataValue {
     Monolingual {
         label: String,
@@ -133,7 +133,7 @@ pub enum ValueMatch {
     Different,
 }
 
-#[derive(Debug, Clone, Default, Hash, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Hash, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Reference {
     property: Option<String>,
     value: Option<String>,

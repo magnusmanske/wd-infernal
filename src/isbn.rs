@@ -2,7 +2,7 @@ use crate::reference::{DataValue, Reference, ValueMatch};
 use anyhow::{Result, anyhow};
 use bookmeta::{Book, BookSources, Isbn, Source};
 use reqwest::Client;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 use wikibase_rest_api::prelude::*;
@@ -44,7 +44,7 @@ static BOOK_SOURCES: LazyLock<BookSources> = LazyLock::new(|| {
 #[derive(Debug)]
 pub struct ISBN2wiki {
     isbn: Isbn,
-    pub values: Mutex<HashMap<String, HashMap<DataValue, HashSet<Reference>>>>,
+    pub values: Mutex<BTreeMap<String, BTreeMap<DataValue, HashSet<Reference>>>>,
     /// The item's current statements, when created from an item; patches are
     /// generated against these, so existing values get references, not duplicates.
     existing: Statements,
@@ -354,7 +354,9 @@ impl ISBN2wiki {
     }
 
     fn add_new_references_to_statement(statement: &mut Statement, references: &HashSet<Reference>) {
-        for reference in references {
+        let mut sorted: Vec<&Reference> = references.iter().collect();
+        sorted.sort();
+        for reference in sorted {
             if statement
                 .references()
                 .iter()
@@ -385,7 +387,7 @@ mod tests {
         book
     }
 
-    fn values(isbn2wiki: &ISBN2wiki) -> HashMap<String, Vec<DataValue>> {
+    fn values(isbn2wiki: &ISBN2wiki) -> BTreeMap<String, Vec<DataValue>> {
         isbn2wiki
             .values
             .lock()

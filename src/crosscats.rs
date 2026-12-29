@@ -4,7 +4,7 @@ use futures::future::join_all;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     sync::{Arc, LazyLock},
 };
 use tokio::sync::OnceCell;
@@ -41,7 +41,7 @@ impl CrossCats {
         category_item_id: &str,
         depth: u32,
         target_language: &str,
-    ) -> Result<HashMap<String, ItemInfo>, StatusCode> {
+    ) -> Result<BTreeMap<String, ItemInfo>, StatusCode> {
         let category_item = Self::get_category_item(category_item_id).await?;
         Self::validate_category_item(&category_item)?;
 
@@ -68,7 +68,7 @@ impl CrossCats {
             .cloned()
             .collect();
 
-        let mut item_info = HashMap::new();
+        let mut item_info = BTreeMap::new();
         for item in items.iter() {
             item_info
                 .entry(item.to_owned())
@@ -191,7 +191,7 @@ impl CrossCats {
     /// Sets `local_page` for items with a non-disambiguation page on `target_wiki`.
     async fn get_local_pages(
         target_wiki: &str,
-        item_info: &mut HashMap<String, ItemInfo>,
+        item_info: &mut BTreeMap<String, ItemInfo>,
     ) -> Result<(), StatusCode> {
         // Items already in the target category are dropped anyway
         let candidates: Vec<entity_id::EntityId> = item_info
@@ -257,7 +257,7 @@ impl CrossCats {
     fn remove_local_page_already_in_category(
         target_language_index: Option<usize>,
         results: Vec<Result<Vec<String>, StatusCode>>,
-        item_info: &mut HashMap<String, ItemInfo>,
+        item_info: &mut BTreeMap<String, ItemInfo>,
     ) {
         // Remove local items from the target language, if any
         let target_results = target_language_index
@@ -302,7 +302,7 @@ mod tests {
 
     #[test]
     fn test_remove_local_page_already_in_category() {
-        let mut item_info: HashMap<String, ItemInfo> = ["Q1", "Q2"]
+        let mut item_info: BTreeMap<String, ItemInfo> = ["Q1", "Q2"]
             .map(|q| (q.to_string(), ItemInfo::default()))
             .into();
         let results = vec![Ok(vec!["Q1".to_string()]), Ok(vec!["Q2".to_string()])];
