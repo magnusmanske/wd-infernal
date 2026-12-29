@@ -170,11 +170,21 @@ impl Reference {
         }
     }
 
+    /// The reference property, its value, and the value's datatype: the
+    /// explicit `property`/`value` pair if set, else the URL as P854.
+    const fn target(&self) -> Option<(&str, &str, DataType)> {
+        match (&self.property, &self.value, &self.url) {
+            (Some(property), Some(value), _) => {
+                Some((property.as_str(), value.as_str(), DataType::String))
+            }
+            (_, _, Some(url)) => Some(("P854", url.as_str(), DataType::Url)),
+            _ => None,
+        }
+    }
+
     pub fn is_equivalent(&self, reference: &wikibase_rest_api::Reference) -> bool {
-        let (expected_prop, expected_value) = match (&self.property, &self.value, &self.url) {
-            (Some(property), Some(value), _) => (property.as_str(), value.as_str()),
-            (_, _, Some(url)) => ("P854", url.as_str()),
-            _ => return false,
+        let Some((expected_prop, expected_value, _)) = self.target() else {
+            return false;
         };
         reference.parts().iter().any(|prop_value| {
             prop_value.property().id() == expected_prop
@@ -186,13 +196,7 @@ impl Reference {
     }
 
     pub fn as_ref_group(&self) -> Option<wikibase_rest_api::Reference> {
-        let (property, value, datatype) = match (&self.property, &self.value, &self.url) {
-            (Some(property), Some(value), _) => {
-                (property.as_str(), value.as_str(), DataType::String)
-            }
-            (_, _, Some(url)) => ("P854", url.as_str(), DataType::Url),
-            _ => return None,
-        };
+        let (property, value, datatype) = self.target()?;
         let mut ret = wikibase_rest_api::Reference::default();
         ret.parts_mut().push(PropertyValue::new(
             PropertyType::new(property.to_owned(), Some(datatype)),
