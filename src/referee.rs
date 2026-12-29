@@ -242,11 +242,7 @@ impl PartialOrd for ConciseUrlCandidate {
 
 impl PartialEq for ConciseUrlCandidate {
     fn eq(&self, other: &Self) -> bool {
-        self.statement_id == other.statement_id
-            && self.url == other.url
-            && self.property == other.property
-            && self.external_id == other.external_id
-            && self.language == other.language
+        self.cmp(other) == Ordering::Equal
     }
 }
 
@@ -396,11 +392,7 @@ impl Referee {
 
     async fn load_contents_from_url(&self, url: &str) -> Result<String> {
         Self::validate_url(url)?;
-        let url = url
-            .replace("&amp;", "&")
-            .trim()
-            .to_string()
-            .replace(" ", "%20");
+        let url = url.replace("&amp;", "&").trim().replace(" ", "%20");
 
         // Held for the whole exchange, so the number of open sockets stays bounded.
         let _permit = self.fetch_limit.acquire().await?;
@@ -509,7 +501,6 @@ impl Referee {
     fn html2text(html: &str) -> String {
         let mut ret = html.replace('\n', " ");
 
-        // Extract body content if present
         let body_start = ret.find("<body").and_then(|body_pos| {
             ret[body_pos..]
                 .find('>')
@@ -522,23 +513,13 @@ impl Referee {
             ret.truncate(end_body_pos);
         }
 
-        // Remove HTML comments
         let ret = RE_HTML_COMMENT.replace_all(&ret, " ");
-        // Replace closing tags with newlines
         let ret = RE_HTML_CLOSING_BLOCK.replace_all(&ret, "\n");
-        // Replace self-closing <br> with newlines
         let ret = RE_HTML_BR_SELF_CLOSE.replace_all(&ret, "\n");
-        // Remove all tags
         let ret = RE_HTML_TAG.replace_all(&ret, " ");
-        // Normalize whitespace
         let ret = RE_WHITESPACE.replace_all(&ret, " ");
-
-        // Clean up space + newline combinations
         let ret = ret.replace(" \n", "\n").replace("\n ", "\n");
-
-        // Collapse multiple newlines
         let ret = RE_NEWLINES.replace_all(&ret, "\n");
-        // Collapse multiple spaces
         RE_SPACES.replace_all(&ret, " ").into_owned()
     }
 
@@ -567,7 +548,7 @@ impl Referee {
             return HashMap::new();
         };
 
-        let mut wiki_page_to_load = vec![];
+        let mut extlink_api_urls = vec![];
         let sitelinks = item.sitelinks().to_owned().unwrap_or_default();
         for sitelink in sitelinks {
             let page = sitelink.title();
@@ -580,21 +561,17 @@ impl Referee {
             let Some(url) = Self::extlinks_api_url(wiki, page) else {
                 continue;
             };
-            wiki_page_to_load.push((wiki.to_string(), page.to_string(), url));
+            extlink_api_urls.push(url);
         }
 
-        if wiki_page_to_load.len() > MAX_WIKI_PAGES {
+        if extlink_api_urls.len() > MAX_WIKI_PAGES {
             tracing::info!(
                 "referee {entity}: {} sitelinks, only loading external links for the first {MAX_WIKI_PAGES}",
-                wiki_page_to_load.len()
+                extlink_api_urls.len()
             );
-            wiki_page_to_load.truncate(MAX_WIKI_PAGES);
+            extlink_api_urls.truncate(MAX_WIKI_PAGES);
         }
 
-        let extlink_api_urls: Vec<String> = wiki_page_to_load
-            .iter()
-            .map(|(_wiki, _page, url)| url.to_owned())
-            .collect();
         let wiki_pages: Vec<serde_json::Value> = stream::iter(extlink_api_urls)
             .map(|url| async move { self.load_json_from_url(&url).await })
             .buffer_unordered(MAX_FETCHES_PER_REQUEST)
@@ -794,8 +771,7 @@ impl Referee {
 
         let mut properties = prop_id
             .iter()
-            .map(|(p, _)| p)
-            .cloned()
+            .map(|(p, _)| p.clone())
             .collect::<Vec<String>>();
         properties.dedup();
         if self
@@ -862,8 +838,7 @@ impl Referee {
             .into_iter()
             .filter_map(|statement| {
                 let mainsnak = statement.main_snak();
-                let data_value = mainsnak.data_value().as_ref()?;
-                match data_value.value() {
+                match mainsnak.data_value().as_ref()?.value() {
                     wikibase::Value::StringValue(s) => Some(s.to_owned()),
                     _ => None,
                 }
@@ -883,12 +858,9 @@ impl Referee {
             .collect();
         websites.sort();
         websites.dedup();
-        let mut futures = vec![];
-        for website in &websites {
-            futures.push(self.get_contents_from_url(website));
-        }
         // `buffered` (not `buffer_unordered`): results are zipped back onto `websites`.
-        let htmls: Vec<String> = stream::iter(futures)
+        let htmls: Vec<String> = stream::iter(websites.iter().cloned())
+            .map(|website| async move { self.get_contents_from_url(&website).await })
             .buffered(MAX_FETCHES_PER_REQUEST)
             .collect()
             .await;
@@ -982,35 +954,29 @@ impl Referee {
 
         match dv_type {
             DataValueType::Time => {
-                let time_value = match value {
-                    wikibase::Value::Time(tv) => tv,
-                    _ => return ret,
+                let wikibase::Value::Time(time_value) = value else {
+                    return ret;
                 };
-                let time_str = time_value.time();
+                let Some(caps) = RE_TIME_VALUE.captures(time_value.time()) else {
+                    return ret;
+                };
+                let year = caps.get(1).map_or("", |m| m.as_str());
+                let month = caps.get(2).map_or("", |m| m.as_str()).to_string();
+                let day = caps.get(3).map_or("", |m| m.as_str()).to_string();
 
-                if let Some(caps) = RE_TIME_VALUE.captures(time_str) {
-                    let year = caps.get(1).map_or("", |m| m.as_str());
-                    let month = caps.get(2).map_or("", |m| m.as_str()).to_string();
-                    let day = caps.get(3).map_or("", |m| m.as_str()).to_string();
-                    let precision = *time_value.precision();
-
-                    if precision == PRECISION_YEAR {
-                        // Year precision
-                        ret.push(year.to_string());
-                    } else if precision == PRECISION_DAY {
-                        // Day precision
+                match *time_value.precision() {
+                    PRECISION_YEAR => ret.push(year.to_string()),
+                    PRECISION_DAY => {
                         let month_num = month.parse::<u32>().unwrap_or(1);
                         let day_num = day.parse::<u32>().unwrap_or(1);
                         let year_num = year.parse::<i32>().unwrap_or(2000);
 
-                        // Add ISO format
                         ret.push(format!("{year}-{month}-{day}"));
-
-                        // Add locale-specific formats
-                        let date_patterns =
-                            Self::get_date_patterns(language, year_num, month_num, day_num);
-                        ret.extend(date_patterns);
+                        ret.extend(Self::get_date_patterns(
+                            language, year_num, month_num, day_num,
+                        ));
                     }
+                    _ => {}
                 }
             }
             DataValueType::StringType => {
@@ -1034,19 +1000,12 @@ impl Referee {
                             .find(|s| s.language() == lang)
                             .map(|s| s.value().to_owned())
                     };
-                    let mut aliases: Vec<String> = vi
-                        .aliases()
-                        .iter()
-                        .filter(|s| s.language() == language)
-                        .map(|s| s.value().to_owned())
-                        .collect();
-                    if let Some(label) = label(language) {
-                        aliases.insert(0, label);
-                    }
-                    if let Some(label) = label("mul") {
-                        aliases.insert(0, label);
-                    }
-
+                    let aliases = [label("mul"), label(language)].into_iter().flatten().chain(
+                        vi.aliases()
+                            .iter()
+                            .filter(|s| s.language() == language)
+                            .map(|s| s.value().to_owned()),
+                    );
                     for alias in aliases {
                         let alias_quoted = regex::escape(alias.trim());
                         if alias_quoted.len() < 3 {
@@ -1088,12 +1047,13 @@ impl Referee {
 
             // Check for reference prop=>value for external-id type
             let has_external_id = url_candidate.url_type == UrlType::ExternalId
-                && match (&url_candidate.property, &url_candidate.external_id) {
-                    (Some(ref_prop), Some(external_id)) => {
-                        Self::snak_string_values(snaks, ref_prop).any(|s| s == external_id)
-                    }
-                    _ => false,
-                };
+                && url_candidate
+                    .property
+                    .as_deref()
+                    .zip(url_candidate.external_id.as_deref())
+                    .is_some_and(|(property, external_id)| {
+                        Self::snak_string_values(snaks, property).any(|s| s == external_id)
+                    });
 
             has_url || has_external_id
         })
@@ -1238,34 +1198,34 @@ impl Referee {
     }
 
     fn get_date_patterns(language: &str, year: i32, month_num: u32, day_num: u32) -> Vec<String> {
-        let mut ret = Vec::new();
-        // ISO format
-        ret.push(format!("{year}-{month_num:02}-{day_num:02}"));
-
-        // Generic formats
-        ret.push(format!("{day_num}. {month_num}. {year}"));
-        ret.push(format!("{day_num}.{month_num}.{year}"));
-        ret.push(format!("{day_num}/{month_num}/{year}"));
-
-        ret.push(format!("{day_num:02}. {month_num:02}. {year}"));
-        ret.push(format!("{day_num:02}.{month_num:02}.{year}"));
-        ret.push(format!("{day_num:02}/{month_num:02}/{year}"));
+        let mut ret = vec![
+            format!("{year}-{month_num:02}-{day_num:02}"),
+            format!("{day_num}. {month_num}. {year}"),
+            format!("{day_num}.{month_num}.{year}"),
+            format!("{day_num}/{month_num}/{year}"),
+            format!("{day_num:02}. {month_num:02}. {year}"),
+            format!("{day_num:02}.{month_num:02}.{year}"),
+            format!("{day_num:02}/{month_num:02}/{year}"),
+        ];
 
         if let Some((long_month, short_month_opt)) = MONTHS
             .get(&month_num)
             .and_then(|lang_label| lang_label.get(language))
         {
-            ret.push(format!("{day_num}. {long_month} {year}"));
-            ret.push(format!("{day_num:02}. {long_month} {year}"));
-            ret.push(format!("{day_num} {long_month} {year}"));
-            ret.push(format!("{long_month} {day_num}, {year}"));
-            ret.push(format!("{year}, {day_num} {long_month}"));
-
+            ret.extend([
+                format!("{day_num}. {long_month} {year}"),
+                format!("{day_num:02}. {long_month} {year}"),
+                format!("{day_num} {long_month} {year}"),
+                format!("{long_month} {day_num}, {year}"),
+                format!("{year}, {day_num} {long_month}"),
+            ]);
             if let Some(short_month) = short_month_opt {
-                ret.push(format!("{day_num}. {short_month} {year}"));
-                ret.push(format!("{short_month} {day_num}, {year}"));
-                ret.push(format!("{short_month}. {day_num}, {year}"));
-                ret.push(format!("{day_num:02}. {short_month} {year}"));
+                ret.extend([
+                    format!("{day_num}. {short_month} {year}"),
+                    format!("{short_month} {day_num}, {year}"),
+                    format!("{short_month}. {day_num}, {year}"),
+                    format!("{day_num:02}. {short_month} {year}"),
+                ]);
             }
         }
 
