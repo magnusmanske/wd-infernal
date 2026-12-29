@@ -57,13 +57,13 @@ static RE_LANG_DE: LazyLock<Regex> = LazyLock::new(|| {
         .expect("German language regex")
 });
 static RE_LANG_IT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\b(è|una|della|la|nel|si|su|una|di)\b").expect("Italian language regex")
+    Regex::new(r"\b(è|una|della|la|nel|si|su|di)\b").expect("Italian language regex")
 });
 static RE_LANG_FR: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\b(est|un|une|et|le|les|la|il|a|de|par)\b").expect("French language regex")
 });
 static RE_LANG_ES: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\b(el|es|un|de|a|la|es|conlas|dos)\b").expect("Spanish language regex")
+    Regex::new(r"\b(el|es|un|de|a|la|conlas|dos)\b").expect("Spanish language regex")
 });
 
 // Time value parsing regex
@@ -376,10 +376,8 @@ impl Referee {
         // Compared case-insensitively, since a host name may be written in
         // upper case in the URL.
         let lower_url = url.to_ascii_lowercase();
-        for bad_url in BAD_URLS {
-            if lower_url.contains(bad_url) {
-                return Err(anyhow!("URL matches blocklist pattern"));
-            }
+        if BAD_URLS.iter().any(|bad_url| lower_url.contains(bad_url)) {
+            return Err(anyhow!("URL matches blocklist pattern"));
         }
 
         // Only allow https:// URLs
@@ -656,26 +654,40 @@ impl Referee {
             .collect()
     }
 
+    fn url_candidate(
+        url: String,
+        url_type: UrlType,
+        property: Option<String>,
+        external_id: Option<String>,
+        contents: &str,
+    ) -> UrlCandidate {
+        let text = Self::html2text(contents);
+        let language = Self::guess_page_language_from_text(&text);
+        UrlCandidate {
+            url,
+            url_type,
+            property,
+            external_id,
+            stated_in: None,
+            language,
+            text,
+        }
+    }
+
     async fn generate_url_candidate(&self, url: &str) -> Option<UrlCandidate> {
         let contents = self.get_contents_from_url(url).await;
         if contents.is_empty() {
             return None;
         }
-        let text = Self::html2text(&contents);
-        let language = Self::guess_page_language_from_text(&text);
-        let ret = UrlCandidate {
-            url: url.to_string(),
-            url_type: UrlType::WikiExternal,
-            property: None,
-            external_id: None,
-            stated_in: None,
-            language,
-            text,
-        };
-        Some(ret)
+        Some(Self::url_candidate(
+            url.to_string(),
+            UrlType::WikiExternal,
+            None,
+            None,
+            &contents,
+        ))
     }
 
-    // Helper method: get web server for wiki
     /// The API URL listing the external links of `page` on `wiki`.
     fn extlinks_api_url(wiki: &str, page: &str) -> Option<String> {
         let server = Self::get_web_server_for_wiki(wiki);
@@ -791,7 +803,6 @@ impl Referee {
             .map(|(p, _)| p)
             .cloned()
             .collect::<Vec<String>>();
-        properties.sort();
         properties.dedup();
         if self
             .entities
@@ -825,13 +836,12 @@ impl Referee {
             let future = self.get_url_candidate_from_external_id(property, external_id, url);
             futures.push(future);
         }
-        let ret: UniqueUrlCandidates = stream::iter(futures)
+        stream::iter(futures)
             .buffer_unordered(MAX_FETCHES_PER_REQUEST)
             .filter_map(|uc| async move { uc })
             .map(|uc| (uc.url.to_string(), uc))
             .collect()
-            .await;
-        ret
+            .await
     }
 
     async fn get_url_candidate_from_external_id(
@@ -844,33 +854,29 @@ impl Referee {
         if contents.is_empty() {
             return None;
         }
-        let text = Self::html2text(&contents);
-        let language = Self::guess_page_language_from_text(&text);
-        let ret = UrlCandidate {
+        Some(Self::url_candidate(
             url,
-            url_type: UrlType::ExternalId,
-            property: Some(property.to_string()),
-            external_id: Some(external_id.to_string()),
-            stated_in: None,
-            language,
-            text,
-        };
-        Some(ret)
+            UrlType::ExternalId,
+            Some(property.to_string()),
+            Some(external_id.to_string()),
+            &contents,
+        ))
     }
 
     fn get_string_values_for_property(item: &Entity, property: &str) -> Vec<String> {
         item.claims_with_property(property)
             .into_iter()
-            .filter_map(|s| {
-                let mainsnak = s.main_snak();
-                let datevalue = mainsnak.data_value().to_owned()?;
-                match datevalue.value() {
-                    wikibase::Value::StringValue(s2) => Some(s2.to_owned()),
+            .filter_map(|statement| {
+                let mainsnak = statement.main_snak();
+                let data_value = mainsnak.data_value().to_owned()?;
+                match data_value.value() {
+                    wikibase::Value::StringValue(s) => Some(s.to_owned()),
                     _ => None,
                 }
             })
             .collect()
     }
+
     async fn get_direct_websites(&self, entity: &str) -> UniqueUrlCandidates {
         let Some(item) = self.entities.get_entity(entity) else {
             return HashMap::new();
@@ -885,36 +891,23 @@ impl Referee {
         websites.dedup();
         let mut futures = vec![];
         for website in &websites {
-            let future = self.get_contents_from_url(website);
-            futures.push(future);
+            futures.push(self.get_contents_from_url(website));
         }
         // `buffered` (not `buffer_unordered`): results are zipped back onto `websites`.
         let htmls: Vec<String> = stream::iter(futures)
             .buffered(MAX_FETCHES_PER_REQUEST)
             .collect()
             .await;
-        let ret: UniqueUrlCandidates = htmls
+        htmls
             .into_iter()
             .zip(websites)
             .filter(|(html, _url)| !html.is_empty())
             .map(|(html, url)| {
-                let text = Self::html2text(&html);
-                let language = Self::guess_page_language_from_text(&text);
-                (
-                    url.to_string(),
-                    UrlCandidate {
-                        url: url.to_string(),
-                        url_type: UrlType::DirectWebsite,
-                        property: None,
-                        external_id: None,
-                        stated_in: None,
-                        language,
-                        text,
-                    },
-                )
+                let candidate =
+                    Self::url_candidate(url.clone(), UrlType::DirectWebsite, None, None, &html);
+                (url, candidate)
             })
-            .collect();
-        ret
+            .collect()
     }
 
     /// Batch-loads the labels and aliases in `languages` (and `mul`) of the
@@ -1041,30 +1034,23 @@ impl Referee {
                     let Some(vi) = self.value_terms.get_entity(ev.id()) else {
                         return ret;
                     };
+                    let label = |lang: &str| {
+                        vi.labels()
+                            .iter()
+                            .find(|s| s.language() == lang)
+                            .map(|s| s.value().to_owned())
+                    };
                     let mut aliases: Vec<String> = vi
                         .aliases()
                         .iter()
                         .filter(|s| s.language() == language)
                         .map(|s| s.value().to_owned())
                         .collect();
-                    let label_mul: Option<String> = vi
-                        .labels()
-                        .iter()
-                        .filter(|s| s.language() == "mul")
-                        .map(|s| s.value().to_owned())
-                        .next();
-                    let label_opt: Option<String> = vi
-                        .labels()
-                        .iter()
-                        .filter(|s| s.language() == language)
-                        .map(|s| s.value().to_owned())
-                        .next();
-
-                    if let Some(label) = label_opt {
-                        aliases.insert(0, label); // Make label first entry
+                    if let Some(label) = label(language) {
+                        aliases.insert(0, label);
                     }
-                    if let Some(label) = label_mul {
-                        aliases.insert(0, label); // Make label first entry
+                    if let Some(label) = label("mul") {
+                        aliases.insert(0, label);
                     }
 
                     for alias in aliases {
@@ -1313,12 +1299,9 @@ impl Referee {
     }
 
     fn is_bad_combination(statement: &EntityStatement, url_candidate: &UrlCandidate) -> bool {
-        for (property, url_part) in BAD_PROP_STATEMENT {
-            if statement.property == *property && url_candidate.url.contains(url_part) {
-                return true;
-            }
-        }
-        false
+        BAD_PROP_STATEMENT.iter().any(|(property, url_part)| {
+            statement.property == *property && url_candidate.url.contains(url_part)
+        })
     }
 }
 
@@ -1430,63 +1413,34 @@ mod tests {
         );
     }
 
+    fn make_statement(property: &str, value: &str) -> EntityStatement {
+        EntityStatement {
+            property: property.to_string(),
+            claim: Statement::new_normal(Snak::new_item(property, value), vec![], vec![]),
+        }
+    }
+
     #[test]
     fn test_is_bad_combination_p373_any_url() {
         // BAD_PROP_STATEMENT: ("P373", ".") means every URL (all contain ".") is bad for P373
-        let claim = Statement::new_normal(Snak::new_item("P373", "Q1"), vec![], vec![]);
-        let statement = EntityStatement {
-            property: "P373".to_string(),
-            claim,
-        };
-        let uc = UrlCandidate {
-            url: "https://example.com/page".to_string(),
-            url_type: UrlType::DirectWebsite,
-            property: None,
-            external_id: None,
-            stated_in: None,
-            language: "en".to_string(),
-            text: String::new(),
-        };
+        let statement = make_statement("P373", "Q1");
+        let uc = make_url_candidate("https://example.com/page");
         assert!(Referee::is_bad_combination(&statement, &uc));
     }
 
     #[test]
     fn test_is_bad_combination_p27_invaluable() {
         // BAD_PROP_STATEMENT: ("P27", "www.invaluable.com") is bad
-        let claim = Statement::new_normal(Snak::new_item("P27", "Q30"), vec![], vec![]);
-        let statement = EntityStatement {
-            property: "P27".to_string(),
-            claim,
-        };
-        let uc_bad = UrlCandidate {
-            url: "https://www.invaluable.com/artist/foo-bar".to_string(),
-            url_type: UrlType::DirectWebsite,
-            property: None,
-            external_id: None,
-            stated_in: None,
-            language: "en".to_string(),
-            text: String::new(),
-        };
+        let statement = make_statement("P27", "Q30");
+        let uc_bad = make_url_candidate("https://www.invaluable.com/artist/foo-bar");
         assert!(Referee::is_bad_combination(&statement, &uc_bad));
     }
 
     #[test]
     fn test_is_bad_combination_good() {
         // P27 + neutral URL: not a bad combination
-        let claim = Statement::new_normal(Snak::new_item("P27", "Q30"), vec![], vec![]);
-        let statement = EntityStatement {
-            property: "P27".to_string(),
-            claim,
-        };
-        let uc = UrlCandidate {
-            url: "https://example.com/page".to_string(),
-            url_type: UrlType::DirectWebsite,
-            property: None,
-            external_id: None,
-            stated_in: None,
-            language: "en".to_string(),
-            text: String::new(),
-        };
+        let statement = make_statement("P27", "Q30");
+        let uc = make_url_candidate("https://example.com/page");
         assert!(!Referee::is_bad_combination(&statement, &uc));
     }
 
@@ -1756,11 +1710,7 @@ mod tests {
     #[test]
     fn test_does_statement_have_this_reference_no_refs() {
         // A statement with no references should return false
-        let claim = Statement::new_normal(Snak::new_item("P27", "Q30"), vec![], vec![]);
-        let statement = EntityStatement {
-            property: "P27".to_string(),
-            claim,
-        };
+        let statement = make_statement("P27", "Q30");
         let uc = make_url_candidate("https://example.com");
         assert!(!Referee::does_statement_have_this_reference(
             &statement, &uc
