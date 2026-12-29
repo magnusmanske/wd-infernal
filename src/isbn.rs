@@ -206,23 +206,31 @@ impl ISBN2wiki {
             let mut items = self
                 .existing_items
                 .lock()
-                .unwrap_or_else(|e| e.into_inner());
+                .expect("existing_items lock poisoned");
             items.insert(item_id.to_string());
         }
     }
 
+    /// The Wikidata items that sources say already represent this edition.
+    ///
+    /// # Panics
+    ///
+    /// If the internal mutex was poisoned by a panicking writer.
     pub fn existing_items(&self) -> Vec<String> {
         let items = self
             .existing_items
             .lock()
-            .unwrap_or_else(|e| e.into_inner());
+            .expect("existing_items lock poisoned");
         items.iter().cloned().collect()
     }
 
+    /// Records a value for `property` with `reference` (deduplicated).
+    ///
+    /// # Panics
+    ///
+    /// If the internal mutex was poisoned by a panicking writer.
     pub fn add_reference(&self, property: &str, value: DataValue, reference: Reference) {
-        // Recover from mutex poisoning so data is not lost when a thread
-        // panics while holding the lock.
-        let mut values = self.values.lock().unwrap_or_else(|e| e.into_inner());
+        let mut values = self.values.lock().expect("ISBN values lock poisoned");
         values
             .entry(property.to_string())
             .or_default()
@@ -246,12 +254,14 @@ impl ISBN2wiki {
         }
     }
 
+    /// Builds a new Wikidata item from the collected values.
+    ///
+    /// # Panics
+    ///
+    /// If the internal mutex was poisoned by a panicking writer.
     pub fn generate_item(&self) -> Result<Item> {
         let mut ret = Item::default();
-        let values = self
-            .values
-            .lock()
-            .map_err(|_| anyhow!("Values lock poisoned"))?;
+        let values = self.values.lock().expect("ISBN values lock poisoned");
 
         for (property, dv2refs) in values.iter() {
             for (datavalue, references) in dv2refs {
@@ -272,13 +282,16 @@ impl ISBN2wiki {
         Ok(ret)
     }
 
+    /// Builds the patch for `item_id`, adding references to existing
+    /// statements and new statements for missing values.
+    ///
+    /// # Panics
+    ///
+    /// If the internal mutex was poisoned by a panicking writer.
     pub fn generate_patch(&self, item_id: &str) -> Result<impl Patch> {
         EntityId::new(item_id)?; // Validates the ID
         let mut statements_new = self.existing.clone();
-        let values = self
-            .values
-            .lock()
-            .map_err(|_| anyhow!("Values lock poisoned"))?;
+        let values = self.values.lock().expect("ISBN values lock poisoned");
 
         for (property, dv2refs) in values.iter() {
             for (datavalue, references) in dv2refs {

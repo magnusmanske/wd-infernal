@@ -110,7 +110,7 @@ fn submit_lookup(
     run: impl FnOnce(Vec<TokenQuery>) -> BoxFuture<'static, NameHitMap> + Send + 'static,
 ) -> oneshot::Receiver<Arc<NameHitMap>> {
     let (sender, receiver) = oneshot::channel();
-    let mut pending = BATCH.lock().unwrap_or_else(|e| e.into_inner());
+    let mut pending = BATCH.lock().expect("name lookup batch lock poisoned");
     for token in tokens {
         if pending.keys.insert(token.key.clone()) {
             pending.tokens.push(token.clone());
@@ -123,7 +123,7 @@ fn submit_lookup(
             // Let requests that arrive at the same time join this round.
             tokio::time::sleep(BATCH_WINDOW).await;
             let (round, waiters) = {
-                let mut next = BATCH.lock().unwrap_or_else(|e| e.into_inner());
+                let mut next = BATCH.lock().expect("name lookup batch lock poisoned");
                 // Tokens arriving from now on form the next round.
                 next.scheduled = false;
                 next.keys.clear();
