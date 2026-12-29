@@ -42,18 +42,11 @@ impl Location {
         let mut both_years = None;
         let mut one_year = None;
         for b in bindings {
-            let Some(country) = b["country"]["value"]
-                .as_str()
-                .and_then(|uri| ItemId::from_uri(uri).ok())
-            else {
+            let Some(country) = Self::binding_item(b, "country") else {
                 continue;
             };
-            let year_from = b["year_from"]["value"]
-                .as_str()
-                .and_then(|y| y.parse::<i32>().ok());
-            let year_to = b["year_to"]["value"]
-                .as_str()
-                .and_then(|y| y.parse::<i32>().ok());
+            let year_from = Self::binding_int(b, "year_from");
+            let year_to = Self::binding_int(b, "year_to");
             match (year_from, year_to) {
                 (None, None) => no_years = Some(country),
                 (Some(from), Some(to)) if year >= from && year <= to => {
@@ -75,6 +68,16 @@ impl Location {
         Ok(statements)
     }
 
+    /// The item ID in `binding[key]`, a SPARQL result binding.
+    fn binding_item(binding: &Value, key: &str) -> Option<ItemId> {
+        ItemId::from_uri(binding[key]["value"].as_str()?).ok()
+    }
+
+    /// The integer in `binding[key]`, a SPARQL result binding.
+    fn binding_int(binding: &Value, key: &str) -> Option<i32> {
+        binding[key]["value"].as_str()?.parse().ok()
+    }
+
     /// The P131 (located in) of the items nearest to a coordinate, up to five
     /// items within [`P131_RADIUS_KM`].
     pub async fn p131(latitude: f64, longitude: f64) -> Result<Vec<Statement>, StatusCode> {
@@ -87,7 +90,7 @@ impl Location {
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|binding| ItemId::from_uri(binding["p131"]["value"].as_str()?).ok())
+            .filter_map(|binding| Self::binding_item(binding, "p131"))
             .collect();
         entities.sort();
         entities.dedup();
@@ -187,6 +190,21 @@ LIMIT 5"#
 mod tests {
     use super::*;
     use wikimisc::wikibase::{self, EntityType, EntityValue};
+
+    #[test]
+    fn test_binding_parsing() {
+        let binding = serde_json::json!({
+            "country": {"value": "http://www.wikidata.org/entity/Q42"},
+            "year_from": {"value": "1900"},
+        });
+        assert_eq!(
+            Location::binding_item(&binding, "country"),
+            Some(ItemId::new(42))
+        );
+        assert_eq!(Location::binding_item(&binding, "missing"), None);
+        assert_eq!(Location::binding_int(&binding, "year_from"), Some(1900));
+        assert_eq!(Location::binding_int(&binding, "country"), None);
+    }
 
     #[tokio::test]
     async fn test_country_for_location_and_date_rejects_bad_item() {
