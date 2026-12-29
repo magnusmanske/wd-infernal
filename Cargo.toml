@@ -6,7 +6,7 @@ repository = "https://github.com/magnusmanske/wd-infernal"
 
 [dependencies]
 # Returns freed memory to the OS; see the global allocator in src/main.rs.
-tikv-jemallocator = { version = "0.6", features = ["background_threads"] }
+tikv-jemallocator = { version = "0.8", features = ["background_threads"] }
 tokio = { version = "1", features = ["full"] }
 axum = { version = "0.8", features = [
 	"http1",
@@ -18,7 +18,7 @@ axum = { version = "0.8", features = [
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tracing = "0.1"
-tower-http = { version = "0.6", features = ["full"] }
+tower-http = { version = "0.7", features = ["full"] }
 moka = { version = "0.12", features = ["sync"] }
 futures = "0.3"
 url = "2"
@@ -44,7 +44,7 @@ wikimisc = { git = "https://github.com/magnusmanske/wikimisc", features = [
 	"telemetry",
 	"wikibase",
 	"wikidata", "wiki"] }
-tools_interface = "0.1"
+tools_interface = "0.2"
 utoipa = { version = "6", features = ["axum_extras"] }
 utoipa-swagger-ui = { version = "10", features = ["axum"] }
 
