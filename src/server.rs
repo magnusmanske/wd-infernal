@@ -398,7 +398,7 @@ impl Server {
     // False positive: the reported complexity comes from `.await`/`?` desugaring,
     // and does not drop even when the body is reduced to `Ok(())`.
     #[allow(clippy::cognitive_complexity)]
-    pub async fn start() -> Result<(), Box<dyn std::error::Error>> {
+    pub async fn start() -> anyhow::Result<()> {
         // Errors only, unless `RUST_LOG` says otherwise.
         wikimisc::logging::Logging::new()
             .default_filter("error")

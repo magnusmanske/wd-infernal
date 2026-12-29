@@ -46,6 +46,7 @@
 #[global_allocator]
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
+use anyhow::{Context, Result, anyhow};
 use serde_json::json;
 use std::fs::File;
 use wikibase_rest_api::Patch as _;
@@ -74,63 +75,74 @@ pub fn load_config() -> serde_json::Result<Option<serde_json::Value>> {
     serde_json::from_reader(std::io::BufReader::new(file)).map(Some)
 }
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    #![allow(clippy::use_debug, clippy::print_stdout)]
-    if std::env::args().len() > 2 {
-        let command = std::env::args().nth(1).unwrap();
-        match command.as_str() {
-            "viaf" => {
-                let query = std::env::args().nth(2).unwrap();
-                let result = viaf::search_viaf_for_local_names(&query).await.unwrap();
-                println!("{result:#?}");
-            }
-            "isbn" => {
-                let item_id = std::env::args().nth(2).unwrap();
-                let isbn2wiki = isbn::ISBN2wiki::new_from_item(&item_id).await.unwrap();
-                isbn2wiki.retrieve().await.unwrap();
-                let patch = isbn2wiki.generate_patch(&item_id).unwrap();
-                println!("{}", json!(patch.patch()));
-            }
-            "name_gender" => {
-                let item_id = std::env::args().nth(2).unwrap();
-                let statements = person::Person::name_gender(&item_id).await.unwrap();
-                println!("{statements:?}");
-            }
-            "referee" => {
-                let item = std::env::args().nth(2).unwrap();
-                let ret = referee::Referee::new()
-                    .await
-                    .unwrap()
-                    .get_potential_references(&item)
-                    .await
-                    .unwrap();
-                println!("{ret:#?}");
-                println!("{}", ret.len());
-            }
-            "crosscats" => {
-                let item = std::env::args().nth(2).unwrap();
-                let depth: u32 = std::env::args()
-                    .nth(3)
-                    .unwrap_or_else(|| "0".to_string())
-                    .parse()
-                    .unwrap();
-                let language = std::env::args().nth(4).unwrap_or_else(|| "en".to_string());
-                let ret = crosscats::CrossCats::cross_cats(&item, depth, &language)
-                    .await
-                    .unwrap();
-                println!("{ret:#?}");
-            }
-            "initial_search" => {
-                let query = std::env::args().nth(2).unwrap();
-                let ret = initial_search::InitialSearch::run(&query).await.unwrap();
-                println!("{ret:#?}");
-            }
-            other => {
-                println!("{other} not implemented in main");
-            }
+/// Runs the command-line subcommand named by `args[0]`.
+#[allow(clippy::print_stdout, clippy::use_debug)]
+async fn run_command(args: &[String]) -> Result<()> {
+    let arg = |index: usize| {
+        args.get(index)
+            .with_context(|| format!("missing argument {}", index + 1))
+    };
+    match args[0].as_str() {
+        "viaf" => {
+            let result = viaf::search_viaf_for_local_names(arg(1)?).await?;
+            println!("{result:#?}");
         }
-        Ok(())
+        "isbn" => {
+            let item_id = arg(1)?;
+            let isbn2wiki = isbn::ISBN2wiki::new_from_item(item_id)
+                .await
+                .ok_or_else(|| anyhow!("no ISBN found for {item_id}"))?;
+            isbn2wiki.retrieve().await?;
+            let patch = isbn2wiki.generate_patch(item_id)?;
+            println!("{}", json!(patch.patch()));
+        }
+        "name_gender" => {
+            let item_id = arg(1)?;
+            let statements = person::Person::name_gender(item_id)
+                .await
+                .map_err(|status| anyhow!("name_gender failed: {status}"))?;
+            println!("{statements:?}");
+        }
+        "referee" => {
+            let item = arg(1)?;
+            let ret = referee::Referee::new()
+                .await?
+                .get_potential_references(item)
+                .await?;
+            println!("{ret:#?}");
+            println!("{}", ret.len());
+        }
+        "crosscats" => {
+            let item = arg(1)?;
+            let depth = match args.get(2) {
+                Some(depth) => depth
+                    .parse::<u32>()
+                    .with_context(|| format!("invalid depth: {depth}"))?,
+                None => 0,
+            };
+            let language = args.get(3).map_or("en", String::as_str);
+            let ret = crosscats::CrossCats::cross_cats(item, depth, language)
+                .await
+                .map_err(|status| anyhow!("crosscats failed: {status}"))?;
+            println!("{ret:#?}");
+        }
+        "initial_search" => {
+            let query = arg(1)?;
+            let ret = initial_search::InitialSearch::run(query).await?;
+            println!("{ret:#?}");
+        }
+        other => {
+            println!("{other} not implemented in main");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.len() >= 2 {
+        run_command(&args).await
     } else {
         server::Server::start().await
     }
