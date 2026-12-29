@@ -164,32 +164,12 @@ impl Wikidata {
         items.dedup();
         items
     }
-
-    /// Like [`Self::search_names_by_class`] but returns an item only when there
-    /// is exactly one match. Used where a unique item is required (family names).
-    pub async fn search_single_name(name: &str, p31: &str) -> Result<Vec<ItemId>, StatusCode> {
-        let mut items = Self::search_names_by_class(name, p31).await?;
-        // If there are multiple items, the match is ambiguous: return none.
-        if items.len() > 1 {
-            items.clear();
-        }
-        Ok(items)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use wikimisc::wikibase::{EntityType, EntityValue};
-
-    #[tokio::test]
-    #[ignore]
-    async fn test_search_single_name() {
-        let results = Wikidata::search_single_name("Manske", "Q101352")
-            .await
-            .unwrap();
-        assert_eq!(results, vec![ItemId::new(1891133)]);
-    }
 
     /// Untrusted item IDs are parsed into an `ItemId` before they go into a
     /// SPARQL query or a URL path; only the canonical form gets through.

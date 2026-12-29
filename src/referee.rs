@@ -140,11 +140,9 @@ enum UrlType {
     DirectWebsite,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug)]
 struct EntityStatement {
-    entity: String,
     property: String,
-    id: String,
     claim: Statement,
 }
 
@@ -502,9 +500,7 @@ impl Referee {
             }
 
             let statement = EntityStatement {
-                entity: entity.clone(),
                 property: property.to_string(),
-                id: claim.id().unwrap_or_default(),
                 claim: claim.clone(),
             };
 
@@ -1439,9 +1435,7 @@ mod tests {
         // BAD_PROP_STATEMENT: ("P373", ".") means every URL (all contain ".") is bad for P373
         let claim = Statement::new_normal(Snak::new_item("P373", "Q1"), vec![], vec![]);
         let statement = EntityStatement {
-            entity: "Q1".to_string(),
             property: "P373".to_string(),
-            id: "Q1$test".to_string(),
             claim,
         };
         let uc = UrlCandidate {
@@ -1461,9 +1455,7 @@ mod tests {
         // BAD_PROP_STATEMENT: ("P27", "www.invaluable.com") is bad
         let claim = Statement::new_normal(Snak::new_item("P27", "Q30"), vec![], vec![]);
         let statement = EntityStatement {
-            entity: "Q1".to_string(),
             property: "P27".to_string(),
-            id: "Q1$test".to_string(),
             claim,
         };
         let uc_bad = UrlCandidate {
@@ -1483,9 +1475,7 @@ mod tests {
         // P27 + neutral URL: not a bad combination
         let claim = Statement::new_normal(Snak::new_item("P27", "Q30"), vec![], vec![]);
         let statement = EntityStatement {
-            entity: "Q1".to_string(),
             property: "P27".to_string(),
-            id: "Q1$test".to_string(),
             claim,
         };
         let uc = UrlCandidate {
@@ -1768,9 +1758,7 @@ mod tests {
         // A statement with no references should return false
         let claim = Statement::new_normal(Snak::new_item("P27", "Q30"), vec![], vec![]);
         let statement = EntityStatement {
-            entity: "Q1".to_string(),
             property: "P27".to_string(),
-            id: "Q1$test".to_string(),
             claim,
         };
         let uc = make_url_candidate("https://example.com");
