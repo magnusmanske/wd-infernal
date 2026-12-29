@@ -6,7 +6,7 @@ use wikimisc::entity_id::{ItemId, PropertyId};
 use wikimisc::sparql_client::{SparqlClient, SparqlError};
 use wikimisc::sparql_endpoint::SparqlEndpoint;
 use wikimisc::sparql_util::values_clause;
-use wikimisc::wikibase::Snak;
+use wikimisc::wikibase::{Reference, Snak, Statement};
 use wikimisc::wikidata::{CirrusQuery, Wikidata as WikidataClient};
 
 /// What requests to Wikidata and WDQS say they are. Wikimedia asks for
@@ -33,6 +33,17 @@ pub struct Wikidata;
 impl Wikidata {
     pub fn infernal_reference_snak() -> Snak {
         Snak::new_item("P887", "Q131287902") // based on heuristic: Wikidata Infernal
+    }
+
+    /// A normal statement with `property` = `value`, referenced to the
+    /// Infernal heuristic and to `reason` (a P3452 item).
+    pub fn inferred_statement(property: &str, value: &str, reason: &str) -> Statement {
+        let snak = Snak::new_item(property, value);
+        let reference = Reference::new(vec![
+            Self::infernal_reference_snak(),
+            Snak::new_item("P3452", reason),
+        ]);
+        Statement::new_normal(snak, vec![], vec![reference])
     }
 
     /// The Wikidata Query Service. WDQS v1 (Blazegraph) for now: v2
@@ -225,6 +236,25 @@ mod tests {
         );
         assert!(Wikidata::items_with_label(&json, "Nobody").is_empty());
         assert!(Wikidata::items_with_label(&serde_json::json!({}), "Manske").is_empty());
+    }
+
+    #[test]
+    fn test_inferred_statement() {
+        let statement = Wikidata::inferred_statement("P131", "Q42", "Q96623327");
+        assert_eq!(statement.main_snak().property(), "P131");
+        let reference = &statement.references()[0];
+        assert!(
+            reference
+                .snaks()
+                .iter()
+                .any(|snak| snak.property() == "P887")
+        );
+        assert!(
+            reference
+                .snaks()
+                .iter()
+                .any(|snak| snak.property() == "P3452")
+        );
     }
 
     #[tokio::test]

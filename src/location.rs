@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 use wikimisc::entity_id::ItemId;
 use wikimisc::sparql_client::SparqlError;
-use wikimisc::wikibase::{Reference, Snak, Statement};
+use wikimisc::wikibase::Statement;
 
 /// Radius around a coordinate within which items lend their P131.
 const P131_RADIUS_KM: f64 = 1.0;
@@ -67,13 +67,11 @@ impl Location {
         }
         let mut statements = vec![];
         if let Some(country) = both_years.or(one_year).or(no_years) {
-            let snak = Snak::new_item("P17", &country.to_string());
-            let reference = Reference::new(vec![
-                Wikidata::infernal_reference_snak(),
-                Snak::new_item("P3452", "Q131293105"), // inferred from place and date
-            ]);
-            let statement = Statement::new_normal(snak, vec![], vec![reference]);
-            statements.push(statement);
+            statements.push(Wikidata::inferred_statement(
+                "P17",
+                &country.to_string(),
+                "Q131293105", // inferred from place and date
+            ));
         }
         Ok(statements)
     }
@@ -97,12 +95,11 @@ impl Location {
         let statements: Vec<_> = entities
             .iter()
             .map(|entity| {
-                let snak = Snak::new_item("P131", &entity.to_string());
-                let reference = Reference::new(vec![
-                    Wikidata::infernal_reference_snak(),
-                    Snak::new_item("P3452", "Q96623327"), // inferred from coordinate location
-                ]);
-                Statement::new_normal(snak, vec![], vec![reference])
+                Wikidata::inferred_statement(
+                    "P131",
+                    &entity.to_string(),
+                    "Q96623327", // inferred from coordinate location
+                )
             })
             .collect();
         Ok(statements)

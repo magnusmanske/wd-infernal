@@ -8,7 +8,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 use tokio::sync::oneshot;
 use wikimisc::mysql_async::{from_row, prelude::Queryable};
-use wikimisc::wikibase::{Reference, Snak, Statement};
+use wikimisc::wikibase::Statement;
 
 // Bit flags describing which Wikidata "name" classes an item is an instance of.
 const MALE: u8 = 1; // Q12308941 male given name
@@ -688,22 +688,12 @@ impl Person {
     }
 
     fn gender_statement(gender: &str) -> Statement {
-        let snak = Snak::new_item("P21", gender);
-        let reference = Reference::new(vec![
-            Wikidata::infernal_reference_snak(),
-            Snak::new_item("P3452", "Q69652498"), // inferred from person's given name
-        ]);
-        Statement::new_normal(snak, vec![], vec![reference])
+        Wikidata::inferred_statement("P21", gender, "Q69652498") // inferred from person's given name
     }
 
     /// Build a name statement (`P734` family name or `P735` given name).
     fn name_statement(property: &str, qid: &str) -> Statement {
-        let snak = Snak::new_item(property, qid);
-        let reference = Reference::new(vec![
-            Wikidata::infernal_reference_snak(),
-            Snak::new_item("P3452", "Q97033143"), // inferred from person's full name
-        ]);
-        Statement::new_normal(snak, vec![], vec![reference])
+        Wikidata::inferred_statement(property, qid, "Q97033143") // inferred from person's full name
     }
 }
 
