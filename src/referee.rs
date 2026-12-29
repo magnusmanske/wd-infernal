@@ -1,5 +1,4 @@
 use anyhow::{Result, anyhow};
-use futures::future::join_all;
 use futures::join;
 use futures::stream::{self, StreamExt};
 
@@ -30,35 +29,46 @@ struct MonthsJsonRow {
     short: Option<String>,
 }
 
-static RE_WIKI: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\b(wikipedia|wikimedia|wik[a-z-]+)\.org/").unwrap());
+static RE_WIKI: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(wikipedia|wikimedia|wik[a-z-]+)\.org/").expect("wiki URL regex")
+});
 
 // html2text regexes
-static RE_HTML_COMMENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<!--.*?-->").unwrap());
+static RE_HTML_COMMENT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"<!--.*?-->").expect("HTML comment regex"));
 static RE_HTML_CLOSING_BLOCK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"</(p|div|br)>").unwrap());
-static RE_HTML_BR_SELF_CLOSE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<br\s*/>").unwrap());
-static RE_HTML_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<.+?>").unwrap());
-static RE_WHITESPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\r\t ]+").unwrap());
-static RE_NEWLINES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n+").unwrap());
-static RE_SPACES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r" +").unwrap());
+    LazyLock::new(|| Regex::new(r"</(p|div|br)>").expect("HTML closing block regex"));
+static RE_HTML_BR_SELF_CLOSE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"<br\s*/>").expect("self-closing br regex"));
+static RE_HTML_TAG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"<.+?>").expect("HTML tag regex"));
+static RE_WHITESPACE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[\r\t ]+").expect("HTML whitespace regex"));
+static RE_NEWLINES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n+").expect("newline regex"));
+static RE_SPACES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r" +").expect("space regex"));
 
 // Language detection regexes
-static RE_LANG_EN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\b(he|she|it|is|from|to|was|the|a|an|born|died)\b").unwrap());
-static RE_LANG_DE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\b(er|sie|sind|ist|es|das|ein|eine|war|geboren|gestorben)\b").unwrap()
+static RE_LANG_EN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(he|she|it|is|from|to|was|the|a|an|born|died)\b")
+        .expect("English language regex")
 });
-static RE_LANG_IT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\b(è|una|della|la|nel|si|su|una|di)\b").unwrap());
-static RE_LANG_FR: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\b(est|un|une|et|le|les|la|il|a|de|par)\b").unwrap());
-static RE_LANG_ES: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\b(el|es|un|de|a|la|es|conlas|dos)\b").unwrap());
+static RE_LANG_DE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(er|sie|sind|ist|es|das|ein|eine|war|geboren|gestorben)\b")
+        .expect("German language regex")
+});
+static RE_LANG_IT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(è|una|della|la|nel|si|su|una|di)\b").expect("Italian language regex")
+});
+static RE_LANG_FR: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(est|un|une|et|le|les|la|il|a|de|par)\b").expect("French language regex")
+});
+static RE_LANG_ES: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(el|es|un|de|a|la|es|conlas|dos)\b").expect("Spanish language regex")
+});
 
 // Time value parsing regex
 static RE_TIME_VALUE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[+-]{0,1}0*(\d+)-(\d\d)-(\d\d)").unwrap());
+    LazyLock::new(|| Regex::new(r"^[+-]{0,1}0*(\d+)-(\d\d)-(\d\d)").expect("Wikibase time regex"));
 
 type HashStringOptionString = HashMap<String, (String, Option<String>)>;
 
@@ -75,7 +85,8 @@ static MONTHS: LazyLock<HashMap<u32, HashStringOptionString>> = LazyLock::new(||
     }
     */
     let json_string = include_str!("../static/months.json");
-    let data: Vec<MonthsJsonRow> = serde_json::from_str(json_string).unwrap();
+    let data: Vec<MonthsJsonRow> =
+        serde_json::from_str(json_string).expect("static/months.json is valid JSON");
     let mut ret: HashMap<u32, HashStringOptionString> = HashMap::new();
     for row in data {
         if let Ok(month_num) = row.num.parse::<u32>() {
@@ -278,6 +289,11 @@ const MAX_WIKI_PAGES: usize = 25;
 /// Maximum number of external-link URLs harvested from wiki pages that get loaded.
 const MAX_WIKI_EXTLINK_URLS: usize = 80;
 
+/// Wikibase time precision for a year.
+const PRECISION_YEAR: u64 = 9;
+/// Wikibase time precision for a day.
+const PRECISION_DAY: u64 = 11;
+
 /// Upper bound on concurrent `wbgetentities` batches per entity load.
 const MAX_CONCURRENT_ENTITY_BATCHES: usize = 4;
 
@@ -357,10 +373,13 @@ impl Referee {
         }
     }
 
-    async fn validate_url(url: &str) -> Result<()> {
+    fn validate_url(url: &str) -> Result<()> {
         // Domain-level blocklist — reject known-bad domains regardless of IP.
+        // Compared case-insensitively, since a host name may be written in
+        // upper case in the URL.
+        let lower_url = url.to_ascii_lowercase();
         for bad_url in BAD_URLS {
-            if url.contains(bad_url) {
+            if lower_url.contains(bad_url) {
                 return Err(anyhow!("URL matches blocklist pattern"));
             }
         }
@@ -381,7 +400,7 @@ impl Referee {
     }
 
     async fn load_contents_from_url(&self, url: &str) -> Result<String> {
-        Self::validate_url(url).await?;
+        Self::validate_url(url)?;
         let url = url
             .replace("&amp;", "&")
             .trim()
@@ -400,7 +419,9 @@ impl Referee {
         let content_type = response
             .headers()
             .get("content-type")
-            .map_or(String::new(), |ct| ct.to_str().unwrap_or("").to_string());
+            .and_then(|ct| ct.to_str().ok())
+            .unwrap_or("")
+            .to_string();
 
         if !Self::is_textual(&content_type) {
             return Ok(String::new());
@@ -462,9 +483,8 @@ impl Referee {
         let entity = entity.trim().to_uppercase();
         self.entities.load_entity(&self.api, &entity).await?;
 
-        let item = match self.entities.get_entity(&entity) {
-            Some(i) => i,
-            None => return Ok(ret),
+        let Some(item) = self.entities.get_entity(&entity) else {
+            return Ok(ret);
         };
 
         let claims = item.claims();
@@ -551,9 +571,8 @@ impl Referee {
             return HashMap::new();
         }
 
-        let item = match self.entities.get_entity(entity) {
-            Some(i) => i,
-            None => return HashMap::new(),
+        let Some(item) = self.entities.get_entity(entity) else {
+            return HashMap::new();
         };
 
         let mut wiki_page_to_load = vec![];
@@ -591,13 +610,10 @@ impl Referee {
             .collect()
             .await;
 
-        let mut futures3 = vec![];
-        for json in &wiki_pages {
-            let future = self.generate_url_candidates_for_wiki_page(json);
-            futures3.push(future);
-        }
-        let mut candidate_urls: Vec<String> =
-            join_all(futures3).await.into_iter().flatten().collect();
+        let mut candidate_urls: Vec<String> = wiki_pages
+            .iter()
+            .flat_map(Self::generate_url_candidates_for_wiki_page)
+            .collect();
 
         // Each sitelink can contribute up to 500 external links; loading all of them
         // is what previously turned one request into thousands of concurrent fetches.
@@ -624,7 +640,7 @@ impl Referee {
         serde_json::from_str(&response).ok()
     }
 
-    async fn generate_url_candidates_for_wiki_page(&self, json: &Value) -> Vec<String> {
+    fn generate_url_candidates_for_wiki_page(json: &Value) -> Vec<String> {
         let mut had_url = HashSet::new();
         let pages_obj = json
             .get("query")
@@ -728,11 +744,11 @@ impl Referee {
         self.entities.load_entities(&self.api, &properties).await?;
 
         // Add "stated in" where possible
-        concise_urls.iter_mut().for_each(|(_k, uc)| {
+        for uc in concise_urls.values_mut() {
             if let Some(stated_in) = self.add_stated_in_to_url_candidate(uc) {
                 uc.stated_in = Some(stated_in);
             }
-        });
+        }
         Ok(())
     }
 
@@ -749,9 +765,8 @@ impl Referee {
     }
 
     async fn get_candidates_for_external_ids(&self, entity: &str) -> UniqueUrlCandidates {
-        let item = match self.entities.get_entity(entity) {
-            Some(i) => i,
-            None => return HashMap::new(),
+        let Some(item) = self.entities.get_entity(entity) else {
+            return HashMap::new();
         };
         let mut prop_id = Vec::new();
         let claims = item.claims();
@@ -782,18 +797,21 @@ impl Referee {
             .collect::<Vec<String>>();
         properties.sort();
         properties.dedup();
-        match self.entities.load_entities(&self.api, &properties).await {
-            Ok(_) => {}
-            Err(_) => return HashMap::new(),
+        if self
+            .entities
+            .load_entities(&self.api, &properties)
+            .await
+            .is_err()
+        {
+            return HashMap::new();
         }
 
         let mut futures = vec![];
         let mut url_in_use = HashSet::new();
         for (property, external_id) in &prop_id {
             // Get property formatter URL
-            let ip = match self.entities.get_entity(property) {
-                Some(i) => i,
-                None => continue,
+            let Some(ip) = self.entities.get_entity(property) else {
+                continue;
             };
 
             let formatter_urls = Self::get_string_values_for_property(&ip, "P1630");
@@ -858,9 +876,8 @@ impl Referee {
             .collect()
     }
     async fn get_direct_websites(&self, entity: &str) -> UniqueUrlCandidates {
-        let item = match self.entities.get_entity(entity) {
-            Some(i) => i,
-            None => return HashMap::new(),
+        let Some(item) = self.entities.get_entity(entity) else {
+            return HashMap::new();
         };
         let official_websites = Self::get_string_values_for_property(&item, "P856");
         let described_at_url = Self::get_string_values_for_property(&item, "P973");
@@ -994,10 +1011,10 @@ impl Referee {
                     let day = caps.get(3).map_or("", |m| m.as_str()).to_string();
                     let precision = *time_value.precision();
 
-                    if precision == 9 {
+                    if precision == PRECISION_YEAR {
                         // Year precision
                         ret.push(year.to_string());
-                    } else if precision == 11 {
+                    } else if precision == PRECISION_DAY {
                         // Day precision
                         let month_num = month.parse::<u32>().unwrap_or(1);
                         let day_num = day.parse::<u32>().unwrap_or(1);
@@ -1025,9 +1042,8 @@ impl Referee {
             }
             DataValueType::EntityId => {
                 if let wikibase::Value::Entity(ev) = value {
-                    let vi = match self.value_terms.get_entity(ev.id()) {
-                        Some(i) => i,
-                        None => return ret,
+                    let Some(vi) = self.value_terms.get_entity(ev.id()) else {
+                        return ret;
                     };
                     let mut aliases: Vec<String> = vi
                         .aliases()
@@ -1118,9 +1134,8 @@ impl Referee {
     async fn is_supported_entity(&self, entity: &str) -> Result<bool> {
         self.entities.load_entity(&self.api, entity).await?;
 
-        let item = match self.entities.get_entity(entity) {
-            Some(i) => i,
-            None => return Ok(false),
+        let Some(item) = self.entities.get_entity(entity) else {
+            return Ok(false);
         };
 
         for (property, target) in UNSUPPORTED_ENTITY_MARKERS {
@@ -1199,13 +1214,14 @@ impl Referee {
         Ok(ret)
     }
 
-    fn merge_cuc_candidates(mut input: Vec<ConciseUrlCandidate>) -> Vec<ConciseUrlCandidate> {
-        if input.len() < 2 {
-            return input;
-        }
-        let mut ret = vec![input.remove(0)];
+    fn merge_cuc_candidates(input: Vec<ConciseUrlCandidate>) -> Vec<ConciseUrlCandidate> {
+        let mut input = input.into_iter();
+        let Some(first) = input.next() else {
+            return Vec::new();
+        };
+        let mut ret = vec![first];
         for current in input {
-            // SAFETY: `ret` is seeded with one element above and only grows.
+            // `ret` is seeded with one element above and only grows.
             let last = ret.last_mut().expect("ret is never empty after seeding");
             if current == *last {
                 last.texts.extend(current.texts);
@@ -1345,77 +1361,39 @@ mod tests {
         assert_eq!("en", Referee::guess_page_language_from_text("12345"));
     }
 
-    #[tokio::test]
-    async fn test_validate_url_good() {
-        assert!(
-            Referee::validate_url("https://example.com/page")
-                .await
-                .is_ok()
-        );
-        assert!(
-            Referee::validate_url("https://en.wikipedia.org/wiki/Foo")
-                .await
-                .is_ok()
-        );
-        assert!(
-            Referee::validate_url("https://www.example.org/data")
-                .await
-                .is_ok()
-        );
+    #[test]
+    fn test_validate_url_good() {
+        assert!(Referee::validate_url("https://example.com/page").is_ok());
+        assert!(Referee::validate_url("https://en.wikipedia.org/wiki/Foo").is_ok());
+        assert!(Referee::validate_url("https://www.example.org/data").is_ok());
     }
 
-    #[tokio::test]
-    async fn test_validate_url_bad() {
+    #[test]
+    fn test_validate_url_bad() {
         // Domain-level blocklist must be enforced
-        assert!(
-            Referee::validate_url("https://viaf.org/viaf/12345")
-                .await
-                .is_err()
-        );
-        assert!(
-            Referee::validate_url("https://toolforge.org/tool/foo")
-                .await
-                .is_err()
-        );
-        assert!(
-            Referee::validate_url("https://wmflabs.org/something")
-                .await
-                .is_err()
-        );
-        assert!(
-            Referee::validate_url("https://www.google.com/search?q=foo")
-                .await
-                .is_err()
-        );
-        assert!(
-            Referee::validate_url("https://g.co/maps/foo")
-                .await
-                .is_err()
-        );
+        assert!(Referee::validate_url("https://viaf.org/viaf/12345").is_err());
+        assert!(Referee::validate_url("https://toolforge.org/tool/foo").is_err());
+        assert!(Referee::validate_url("https://wmflabs.org/something").is_err());
+        assert!(Referee::validate_url("https://www.google.com/search?q=foo").is_err());
+        assert!(Referee::validate_url("https://g.co/maps/foo").is_err());
+        // Case variations must not bypass the blocklist
+        assert!(Referee::validate_url("https://VIAF.ORG/viaf/12345").is_err());
 
         // Non-HTTPS schemes must be rejected
-        assert!(
-            Referee::validate_url("http://example.com/page")
-                .await
-                .is_err()
-        );
-        assert!(Referee::validate_url("ftp://example.com/").await.is_err());
-        assert!(Referee::validate_url("file:///etc/passwd").await.is_err());
+        assert!(Referee::validate_url("http://example.com/page").is_err());
+        assert!(Referee::validate_url("ftp://example.com/").is_err());
+        assert!(Referee::validate_url("file:///etc/passwd").is_err());
 
         // Private / loopback / reserved IP ranges must be rejected
-        assert!(Referee::validate_url("https://127.0.0.1/").await.is_err());
-        assert!(Referee::validate_url("https://10.0.0.1/").await.is_err());
-        assert!(Referee::validate_url("https://192.168.1.1/").await.is_err());
-        assert!(
-            Referee::validate_url("https://169.254.169.254/")
-                .await
-                .is_err()
-        );
-        assert!(Referee::validate_url("https://[::1]/").await.is_err());
+        assert!(Referee::validate_url("https://127.0.0.1/").is_err());
+        assert!(Referee::validate_url("https://10.0.0.1/").is_err());
+        assert!(Referee::validate_url("https://192.168.1.1/").is_err());
+        assert!(Referee::validate_url("https://169.254.169.254/").is_err());
+        assert!(Referee::validate_url("https://[::1]/").is_err());
 
         // Malformed URLs must be rejected
-        assert!(Referee::validate_url("").await.is_err());
-        assert!(Referee::validate_url("not-a-url").await.is_err());
+        assert!(Referee::validate_url("").is_err());
+        assert!(Referee::validate_url("not-a-url").is_err());
     }
 
     #[test]
@@ -1748,9 +1726,9 @@ mod tests {
         assert!(result.contains("No body tag here"));
     }
 
-    #[tokio::test]
-    async fn test_validate_url_empty_string_is_rejected() {
-        assert!(Referee::validate_url("").await.is_err());
+    #[test]
+    fn test_validate_url_empty_string_is_rejected() {
+        assert!(Referee::validate_url("").is_err());
     }
 
     #[test]
