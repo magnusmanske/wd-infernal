@@ -47,46 +47,53 @@ impl ChangeWiki {
     }
 
     async fn wd2site(&self, wiki_to: &str) -> Result<BTreeMap<String, String>> {
-        let mut conn = database::wikidata().await?;
-        let mut ret: BTreeMap<String, String> = BTreeMap::new();
-        for chunk in self.titles.chunks(5000) {
-            let item_ids = Self::item_ids(chunk);
-            if item_ids.is_empty() {
-                continue;
-            }
-            let placeholders = database::placeholders(item_ids.len());
-            let sql = format!(
-                "SELECT concat('Q',ips_item_id),ips_site_page FROM wb_items_per_site WHERE ips_site_id=? AND ips_item_id IN ({placeholders})"
-            );
-            // Prepend wiki_to as the first positional parameter
-            let mut params: Vec<Value> = Vec::with_capacity(item_ids.len() + 1);
-            params.push(wiki_to.into());
-            params.extend(item_ids.into_iter().map(Value::from));
-            let results = conn
-                .exec_iter(sql, params)
-                .await?
-                .map_and_drop(from_row::<(String, String)>)
-                .await?;
-            ret.extend(results);
-        }
-        drop(conn);
-        Ok(ret)
+        self
+            .query_chunks(|chunk| {
+                let item_ids = Self::item_ids(chunk);
+                if item_ids.is_empty() {
+                    return None;
+                }
+                let placeholders = database::placeholders(item_ids.len());
+                let sql = format!(
+                    "SELECT concat('Q',ips_item_id),ips_site_page FROM wb_items_per_site WHERE ips_site_id=? AND ips_item_id IN ({placeholders})"
+                );
+                let mut params: Vec<Value> = Vec::with_capacity(item_ids.len() + 1);
+                params.push(wiki_to.into());
+                params.extend(item_ids.into_iter().map(Value::from));
+                Some((sql, params))
+            })
+            .await
     }
 
     async fn site2wd(&self) -> Result<BTreeMap<String, String>> {
         let wiki_from = &self.wiki_from;
+        self
+            .query_chunks(|chunk| {
+                let titles: Vec<String> = chunk.iter().map(|t| t.replace('_', " ")).collect();
+                let placeholders = database::placeholders(titles.len());
+                let sql = format!(
+                    "SELECT ips_site_page,concat('Q',ips_item_id) FROM wb_items_per_site WHERE ips_site_id=? AND ips_site_page IN ({placeholders})"
+                );
+                let mut params: Vec<Value> = Vec::with_capacity(titles.len() + 1);
+                params.push(wiki_from.as_str().into());
+                params.extend(titles.into_iter().map(Value::from));
+                Some((sql, params))
+            })
+            .await
+    }
+
+    /// Runs `build` on each chunk of `titles` and collects the resulting
+    /// `(key, value)` rows into one map. `None` skips the chunk.
+    async fn query_chunks(
+        &self,
+        build: impl Fn(&[String]) -> Option<(String, Vec<Value>)>,
+    ) -> Result<BTreeMap<String, String>> {
         let mut conn = database::wikidata().await?;
         let mut ret: BTreeMap<String, String> = BTreeMap::new();
         for chunk in self.titles.chunks(5000) {
-            let titles: Vec<String> = chunk.iter().map(|t| t.replace('_', " ")).collect();
-            let placeholders = database::placeholders(titles.len());
-            let sql = format!(
-                "SELECT ips_site_page,concat('Q',ips_item_id) FROM wb_items_per_site WHERE ips_site_id=? AND ips_site_page IN ({placeholders})"
-            );
-            // Prepend wiki_from as the first positional parameter
-            let mut params: Vec<String> = Vec::with_capacity(titles.len() + 1);
-            params.push(wiki_from.to_string());
-            params.extend(titles);
+            let Some((sql, params)) = build(chunk) else {
+                continue;
+            };
             let results = conn
                 .exec_iter(sql, params)
                 .await?

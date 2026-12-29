@@ -81,9 +81,7 @@ fn pools() -> Result<&'static Pools> {
 
 /// `count` comma-separated `?` placeholders for a SQL `IN (...)` clause.
 pub(crate) fn placeholders(count: usize) -> String {
-    std::iter::repeat_n("?", count)
-        .collect::<Vec<_>>()
-        .join(",")
+    vec!["?"; count].join(",")
 }
 
 fn pool(info: DBConnectionInfo) -> Result<CustomPool> {

@@ -30,10 +30,11 @@ pub struct RecordId {
 
 impl RecordId {
     fn from_value(ns: usize, v: &Value) -> Option<Self> {
-        let code = v[nss(ns, "sources")][nss(ns, "s")].as_str()?.to_string();
-        let id = v[nss(ns, "sources")][nss(ns, "sid")].as_str()?.to_string();
+        let sources = &v[nss(ns, "sources")];
+        let code = sources[nss(ns, "s")].as_str()?.to_string();
+        let id = sources[nss(ns, "sid")].as_str()?;
         let text = v[nss(ns, "text")].as_str().unwrap_or_default().to_string();
-        let id = id.split('|').nth(1).unwrap_or_else(|| &id).to_string();
+        let id = id.split('|').nth(1).unwrap_or(id).to_string();
         Some(Self { code, id, text })
     }
 }
@@ -75,22 +76,18 @@ pub async fn search_viaf_for_local_names(query: &str) -> Result<Vec<Record>> {
         _ => Vec::new(),
     };
 
-    let mut ret = Vec::new();
-    for (index, record) in records.iter().enumerate() {
-        if let Some(new_record) = extract_local_name(index + 2, record) {
-            ret.push(new_record);
-        }
-    }
-
-    Ok(ret)
+    Ok(records
+        .iter()
+        .enumerate()
+        .filter_map(|(index, record)| extract_local_name(index + 2, record))
+        .collect())
 }
 
 fn extract_local_name(ns: usize, record: &Value) -> Option<Record> {
     let cluster = &record["recordData"][nss(ns, "VIAFCluster")];
-    let cluster = match cluster {
-        Value::Object(_) => cluster,
-        _ => return None,
-    };
+    if !cluster.is_object() {
+        return None;
+    }
     let id = cluster[nss(ns, "Document")]["about"]
         .as_str()?
         .trim_end_matches('/')
@@ -117,12 +114,8 @@ fn extract_local_name(ns: usize, record: &Value) -> Option<Record> {
     let new_record = Record {
         id,
         label,
-        born: cluster[nss(ns, "birthDate")]
-            .as_str()
-            .map(|s| s.to_string()),
-        died: cluster[nss(ns, "deathDate")]
-            .as_str()
-            .map(|s| s.to_string()),
+        born: cluster[nss(ns, "birthDate")].as_str().map(str::to_string),
+        died: cluster[nss(ns, "deathDate")].as_str().map(str::to_string),
         ids,
     };
     Some(new_record)
