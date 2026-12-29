@@ -84,15 +84,14 @@ impl CrossCats {
         Self::get_local_pages(&target_wiki, &mut item_info).await?;
 
         // Remove non-local items, and those already in the category
-        item_info.retain(|_, v| v.local_page.is_some());
-        item_info.retain(|_, v| !v.already_in_category);
+        item_info.retain(|_, v| v.local_page.is_some() && !v.already_in_category);
 
         Ok(item_info)
     }
 
     fn validate_category_item(category_item: &Item) -> Result<(), StatusCode> {
         // Check if the item represents a category
-        match category_item
+        let is_category = category_item
             .statements()
             .property("P31")
             .iter()
@@ -100,10 +99,11 @@ impl CrossCats {
                 StatementValue::Value(StatementValueContent::String(s)) => Some(s),
                 _ => None,
             })
-            .find(|s| *s == "Q4167836")
-        {
-            Some(_) => Ok(()),
-            None => Err(StatusCode::NOT_FOUND),
+            .any(|s| s == "Q4167836");
+        if is_category {
+            Ok(())
+        } else {
+            Err(StatusCode::NOT_FOUND)
         }
     }
 
@@ -143,11 +143,10 @@ impl CrossCats {
         let host = parsed_url
             .host_str()
             .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-        let host_parts: Vec<&str> = host.split('.').collect();
-        if host_parts.len() < 2 {
-            return Err(StatusCode::SERVICE_UNAVAILABLE);
-        }
-        Ok((host_parts[0].to_string(), host_parts[1].to_string()))
+        let mut host_parts = host.split('.');
+        let language = host_parts.next().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+        let project = host_parts.next().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+        Ok((language.to_string(), project.to_string()))
     }
 
     async fn items_in_local_category(
@@ -163,18 +162,12 @@ impl CrossCats {
         let wiki = category_sitelink.wiki();
         let (language, project) = Self::get_language_project_for_wiki(wiki).await?;
         let mut petscan = PetScan::new(33506467);
-        petscan
-            .parameters_mut()
-            .push(("language".to_string(), language));
-        petscan
-            .parameters_mut()
-            .push(("project".to_string(), project));
-        petscan
-            .parameters_mut()
-            .push(("categories".to_string(), category_page));
-        petscan
-            .parameters_mut()
-            .push(("depth".to_string(), format!("{depth}")));
+        petscan.parameters_mut().extend([
+            ("language".to_string(), language),
+            ("project".to_string(), project),
+            ("categories".to_string(), category_page),
+            ("depth".to_string(), depth.to_string()),
+        ]);
         petscan
             .run()
             .await
@@ -200,6 +193,9 @@ impl CrossCats {
             .filter_map(|(qid, _)| qid.parse::<ItemId>().ok())
             .map(entity_id::EntityId::from)
             .collect();
+        if candidates.is_empty() {
+            return Ok(());
+        }
         let entities = Self::get_entities(
             &candidates,
             &[("props", "sitelinks"), ("sitefilter", target_wiki)],
@@ -214,6 +210,9 @@ impl CrossCats {
 
         // Full claims are large, so only fetch them for items with a local page
         let with_local_page: Vec<entity_id::EntityId> = local_pages.keys().copied().collect();
+        if with_local_page.is_empty() {
+            return Ok(());
+        }
         let claims = Self::get_entities(&with_local_page, &[("props", "claims")]).await?;
 
         for (id, title) in local_pages {

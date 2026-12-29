@@ -178,7 +178,11 @@ impl Person {
         let surname_full = surname_words.join(" ");
         // The final word of the surname, used as a fallback family-name lookup
         // when the full phrase (incl. particle) has no family-name item.
-        let surname_core = (*surname_words.last().unwrap_or(&"")).to_string();
+        let surname_core = surname_words
+            .last()
+            .copied()
+            .unwrap_or_default()
+            .to_string();
 
         let mut all_tokens: Vec<&str> = first_names.clone();
         all_tokens.push(surname_full.as_str());

@@ -3,7 +3,6 @@ use axum::{http::StatusCode, middleware::Next, response::IntoResponse};
 use serde::Deserialize;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
-use utoipa;
 use wikimisc::telemetry::{self, TelemetryConfig};
 
 pub static TOTAL_REQUESTS: AtomicU64 = AtomicU64::new(0);
@@ -40,10 +39,7 @@ pub fn route_label(req: &axum::extract::Request) -> String {
         .map_or_else(|| "unmatched".to_string(), |p| p.as_str().to_string())
 }
 
-pub async fn middleware(
-    req: axum::extract::Request,
-    next: Next,
-) -> Result<impl IntoResponse, StatusCode> {
+pub async fn middleware(req: axum::extract::Request, next: Next) -> impl IntoResponse {
     TOTAL_REQUESTS.fetch_add(1, Ordering::Relaxed);
     let route = route_label(&req);
     let start = Instant::now();
@@ -55,7 +51,7 @@ pub async fn middleware(
         wikimisc::telemetry::record_http_request(response.status().as_u16(), start.elapsed());
         wikimisc::metrics::counter!("wd_infernal_requests_total", "route" => route).increment(1);
     }
-    Ok(response)
+    response
 }
 
 /// The optional `telemetry` block of `config.json`; defaults (token from

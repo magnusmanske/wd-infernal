@@ -37,7 +37,11 @@ impl DataValue {
     }
 
     pub fn as_statement_value(&self) -> StatementValue {
-        let svc = match self {
+        StatementValue::Value(self.as_statement_value_content())
+    }
+
+    fn as_statement_value_content(&self) -> StatementValueContent {
+        match self {
             DataValue::Monolingual { label, language } => StatementValueContent::MonolingualText {
                 language: language.to_string(),
                 text: label.to_string(),
@@ -54,8 +58,7 @@ impl DataValue {
                 amount: format!("{amount:+}"),
                 unit: "1".to_string(),
             },
-        };
-        StatementValue::Value(svc)
+        }
     }
 
     /// How an existing statement value relates to this one. Compared by
@@ -83,7 +86,7 @@ impl DataValue {
                     calendarmodel,
                 );
             }
-            _ => StatementValue::Value(existing.to_owned()) == self.as_statement_value(),
+            _ => *existing == self.as_statement_value_content(),
         };
         if same {
             ValueMatch::Same
@@ -158,7 +161,7 @@ impl Reference {
     }
 
     #[cfg(test)]
-    fn _url(url: &str) -> Self {
+    fn url(url: &str) -> Self {
         Reference {
             property: None,
             value: None,
@@ -522,7 +525,7 @@ mod tests {
 
     #[test]
     fn test_reference_url_produces_group_with_p854() {
-        let r = Reference::_url("https://example.com/page");
+        let r = Reference::url("https://example.com/page");
         let group = r
             .as_ref_group()
             .expect("URL reference should produce a group");
@@ -537,15 +540,15 @@ mod tests {
 
     #[test]
     fn test_reference_url_is_equivalent_to_own_group() {
-        let r = Reference::_url("https://example.com/page");
+        let r = Reference::url("https://example.com/page");
         let group = r.as_ref_group().unwrap();
         assert!(r.is_equivalent(&group));
     }
 
     #[test]
     fn test_reference_url_not_equivalent_to_different_url() {
-        let r = Reference::_url("https://example.com/page");
-        let other_group = Reference::_url("https://other.com/page")
+        let r = Reference::url("https://example.com/page");
+        let other_group = Reference::url("https://other.com/page")
             .as_ref_group()
             .unwrap();
         assert!(!r.is_equivalent(&other_group));

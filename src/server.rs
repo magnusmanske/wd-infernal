@@ -96,10 +96,12 @@ async fn rate_limit_middleware(
 // ── Module-level helper ──────────────────────────────────────────────────────
 
 fn items2table(items: &[String]) -> String {
-    let mut html = items
+    let rows = items
         .iter()
         .enumerate()
         .map(|(num, q)| {
+            let q = escape::html(q);
+            let q = q.as_ref();
             format!(
                 "<tr><th>{}</th><td><a q='{q}'>{q}</a></td><td><tt>{q}</tt></td><td class='desc' data-q='{q}'><div class='wd-desc'></div><div class='autodesc text-muted small font-italic'></div></td><td class='birth' data-q='{q}'></td><td class='death' data-q='{q}'></td></tr>",
                 num + 1
@@ -107,10 +109,9 @@ fn items2table(items: &[String]) -> String {
         })
         .collect::<Vec<String>>()
         .join("\n");
-    html = format!(
-        "<table class='table table-striped'><thead><th>#</th><th>Label</th><th>Item</th><th>Description</th><th>Born</th><th>Died</th></thead><tbody>{html}</tbody></table>"
-    );
-    html
+    format!(
+        "<table class='table table-striped'><thead><th>#</th><th>Label</th><th>Item</th><th>Description</th><th>Born</th><th>Died</th></thead><tbody>{rows}</tbody></table>"
+    )
 }
 
 /// The HTML page for an `initial_search` with the result `items`.
@@ -672,6 +673,13 @@ mod tests {
             !html.contains("<th>4</th>"),
             "should not have a fourth row number"
         );
+    }
+
+    #[test]
+    fn test_items2table_escapes_items() {
+        let html = items2table(&["Q1'><script>".to_string()]);
+        assert!(!html.contains("<script>"), "{html}");
+        assert!(html.contains("&lt;script&gt;"), "{html}");
     }
 
     #[test]
