@@ -79,6 +79,13 @@ fn pools() -> Result<&'static Pools> {
         .map_err(|e| anyhow!("databases unavailable: {e:#}"))
 }
 
+/// `count` comma-separated `?` placeholders for a SQL `IN (...)` clause.
+pub(crate) fn placeholders(count: usize) -> String {
+    std::iter::repeat_n("?", count)
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 fn pool(info: DBConnectionInfo) -> Result<CustomPool> {
     Ok(CustomPool::builder(info.host, info.user, info.password)
         .port(info.port)
@@ -103,6 +110,13 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
 mod tests {
     use super::*;
     use wikimisc::mysql_async::prelude::Queryable;
+
+    #[test]
+    fn test_placeholders() {
+        assert_eq!(placeholders(0), "");
+        assert_eq!(placeholders(1), "?");
+        assert_eq!(placeholders(3), "?,?,?");
+    }
 
     /// Each pool reaches a server with its tables: `wbt_*` only exist in the
     /// term store, and `page` there would be missing or frozen.

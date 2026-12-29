@@ -368,9 +368,7 @@ impl Person {
 
         // Step 1: term store — items whose label (type 1) or alias (type 3)
         // equals one of the spellings.
-        let placeholders: String = std::iter::repeat_n("?", spellings.len())
-            .collect::<Vec<_>>()
-            .join(",");
+        let placeholders = database::placeholders(spellings.len());
         let sql = format!(
             r#"SELECT `wbx_text`, `wbit_item_id`, `wbtl_type_id`
                 FROM `wbt_text`, `wbt_text_in_lang`, `wbt_term_in_lang`, `wbt_item_terms`
@@ -404,9 +402,7 @@ impl Person {
             }
             set.into_iter().map(|id| format!("Q{id}")).collect()
         };
-        let qid_placeholders: String = std::iter::repeat_n("?", qids.len())
-            .collect::<Vec<_>>()
-            .join(",");
+        let qid_placeholders = database::placeholders(qids.len());
         let class_sql = format!(
             r#"SELECT `p`.`page_title`, `lt`.`lt_title`
                 FROM `page` `p`

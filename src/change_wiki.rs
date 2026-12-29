@@ -54,9 +54,7 @@ impl ChangeWiki {
             if item_ids.is_empty() {
                 continue;
             }
-            let placeholders: String = std::iter::repeat_n("?", item_ids.len())
-                .collect::<Vec<_>>()
-                .join(",");
+            let placeholders = database::placeholders(item_ids.len());
             let sql = format!(
                 "SELECT concat('Q',ips_item_id),ips_site_page FROM wb_items_per_site WHERE ips_site_id=? AND ips_item_id IN ({placeholders})"
             );
@@ -81,9 +79,7 @@ impl ChangeWiki {
         let mut ret: BTreeMap<String, String> = BTreeMap::new();
         for chunk in self.titles.chunks(5000) {
             let titles: Vec<String> = chunk.iter().map(|t| t.replace('_', " ")).collect();
-            let placeholders: String = std::iter::repeat_n("?", titles.len())
-                .collect::<Vec<_>>()
-                .join(",");
+            let placeholders = database::placeholders(titles.len());
             let sql = format!(
                 "SELECT ips_site_page,concat('Q',ips_item_id) FROM wb_items_per_site WHERE ips_site_id=? AND ips_site_page IN ({placeholders})"
             );

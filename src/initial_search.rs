@@ -1,6 +1,7 @@
 use crate::database;
 use anyhow::Result;
 use regex::Regex;
+use std::fmt::Write as _;
 use std::sync::LazyLock;
 use wikimisc::mysql_async::{Params, from_row, params, prelude::Queryable};
 
@@ -25,9 +26,7 @@ impl InitialSearch {
         if items.is_empty() {
             return Ok(Vec::new());
         }
-        let placeholders: String = std::iter::repeat_n("?", items.len())
-            .collect::<Vec<_>>()
-            .join(",");
+        let placeholders = database::placeholders(items.len());
         // `STRAIGHT_JOIN` fixes the join order: the candidates first, then
         // their links to Q5. Left to choose, the optimiser can start from the
         // Q5 item, whose incoming links cover a large part of the database,
@@ -87,12 +86,14 @@ impl InitialSearch {
         for caps in RE_INITIAL.captures_iter(query) {
             let (initial, letter) = (caps.get(0).expect("whole match"), &caps[1]);
             let literal = &query[rest..initial.start()];
-            q1 += &format!("{}{letter}%_", Self::escape_like(literal));
-            q2 += &format!("{}{letter}.*? ", regex::escape(literal));
+            write!(q1, "{}{letter}%_", Self::escape_like(literal))
+                .expect("writing to a String cannot fail");
+            write!(q2, "{}{letter}.*? ", regex::escape(literal))
+                .expect("writing to a String cannot fail");
             rest = initial.end();
         }
         let literal = &query[rest..];
-        q1 += &Self::escape_like(literal);
+        q1.push_str(&Self::escape_like(literal));
         let q2 = format!("^{q2}{}$", regex::escape(literal));
         params! {
             "q1" => q1,
