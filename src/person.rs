@@ -713,6 +713,14 @@ mod tests {
             .collect()
     }
 
+    fn hit(qid: &str, classes: u8, from_label: bool) -> NameHit {
+        NameHit {
+            qid: qid.to_string(),
+            classes,
+            from_label,
+        }
+    }
+
     #[test]
     #[ignore]
     fn test_name_gender_male() {
@@ -1047,5 +1055,193 @@ mod tests {
                 assert_eq!(snak_item_value(a), snak_item_value(b));
             }
         });
+    }
+
+    #[test]
+    fn test_capitalize() {
+        assert_eq!(Person::capitalize("manske"), "Manske");
+        assert_eq!(Person::capitalize("Manske"), "Manske");
+        assert_eq!(Person::capitalize(""), "");
+        assert_eq!(Person::capitalize("óscar"), "Óscar");
+    }
+
+    #[test]
+    fn test_token_queries_cap() {
+        let tokens: Vec<String> = (0..25).map(|i| format!("Token{i}")).collect();
+        let refs: Vec<&str> = tokens.iter().map(String::as_str).collect();
+        let queries = Person::token_queries(&refs);
+        assert_eq!(queries.len(), MAX_LOOKUP_TOKENS);
+        assert_eq!(queries.first().unwrap().key, "token0");
+        assert_eq!(queries.last().unwrap().key, "token19");
+    }
+
+    #[test]
+    fn test_class_pool_prefers_label_matches() {
+        let label = hit("Q1", MALE, true);
+        let alias = hit("Q2", MALE, false);
+        let hits = [alias.clone(), label, hit("Q3", FAMILY, true)];
+
+        let pool = Person::class_pool(&hits, GIVEN_NAME_MASK);
+        assert_eq!(pool.len(), 1);
+        assert_eq!(pool[0].qid, "Q1", "label matches win over aliases");
+
+        let aliases = [alias];
+        let alias_pool = Person::class_pool(&aliases, GIVEN_NAME_MASK);
+        assert_eq!(alias_pool.len(), 1);
+        assert_eq!(
+            alias_pool[0].qid, "Q2",
+            "aliases are used without label matches"
+        );
+
+        assert!(
+            Person::class_pool(&[hit("Q9", FAMILY, true)], GIVEN_NAME_MASK).is_empty(),
+            "other classes are excluded"
+        );
+    }
+
+    #[test]
+    fn test_token_vote() {
+        let hits = |items: &[(&str, u8)]| -> Vec<NameHit> {
+            items
+                .iter()
+                .map(|(qid, classes)| hit(qid, *classes, true))
+                .collect()
+        };
+        assert_eq!(Person::token_vote(&hits(&[("Q1", MALE)])), Some(true));
+        assert_eq!(Person::token_vote(&hits(&[("Q1", FEMALE)])), Some(false));
+        // A dominant majority (at least twice as many) decides.
+        assert_eq!(
+            Person::token_vote(&hits(&[("Q1", MALE), ("Q2", MALE), ("Q3", FEMALE)])),
+            Some(true)
+        );
+        assert_eq!(
+            Person::token_vote(&hits(&[("Q1", MALE), ("Q2", FEMALE), ("Q3", FEMALE)])),
+            Some(false)
+        );
+        // Evenly split or genuinely unisex: no vote.
+        assert_eq!(
+            Person::token_vote(&hits(&[("Q1", MALE), ("Q2", FEMALE)])),
+            None
+        );
+        assert_eq!(
+            Person::token_vote(&hits(&[("Q1", UNISEX), ("Q2", MALE)])),
+            None
+        );
+        // Non-given names do not vote.
+        assert_eq!(Person::token_vote(&hits(&[("Q1", FAMILY)])), None);
+        assert_eq!(Person::token_vote(&[]), None);
+    }
+
+    #[test]
+    fn test_choose_given_name() {
+        let male = hit("Q1", MALE | GIVEN, true);
+        let female = hit("Q2", FEMALE | GIVEN, true);
+        let pool = [&female, &male];
+
+        assert_eq!(
+            Person::choose_given_name(&pool, Some(Q_MALE_GENDER))
+                .unwrap()
+                .qid,
+            "Q1",
+            "resolved gender prefers its matching item"
+        );
+        assert_eq!(
+            Person::choose_given_name(&[&male], None).unwrap().qid,
+            "Q1",
+            "without a gender, a single unambiguous item is recorded"
+        );
+        assert!(
+            Person::choose_given_name(&pool, None).is_none(),
+            "ambiguous items are not recorded without a gender"
+        );
+        assert_eq!(
+            Person::choose_given_name(&[&female], Some(Q_MALE_GENDER))
+                .unwrap()
+                .qid,
+            "Q2",
+            "falls back to a single candidate of the other gender"
+        );
+
+        let male_low = hit("Q0", MALE | GIVEN, true);
+        assert_eq!(
+            Person::choose_given_name(&[&male, &male_low], Some(Q_MALE_GENDER))
+                .unwrap()
+                .qid,
+            "Q0",
+            "several same-gender items pick the lowest Q-id"
+        );
+        assert!(Person::choose_given_name(&[], Some(Q_MALE_GENDER)).is_none());
+    }
+
+    #[test]
+    fn test_family_qids_sorts_and_deduplicates() {
+        let hits = [
+            hit("Q2", FAMILY, true),
+            hit("Q1", FAMILY, true),
+            hit("Q2", FAMILY, false),
+            hit("Q3", MALE, true),
+        ];
+        assert_eq!(
+            Person::family_qids(&hits),
+            vec!["Q1".to_string(), "Q2".to_string()]
+        );
+    }
+
+    #[test]
+    fn test_resolve_family_name_prefers_full_phrase_then_core() {
+        let lookup_full = HashMap::from([
+            ("von bismarck".to_string(), vec![hit("Q2", FAMILY, true)]),
+            ("bismarck".to_string(), vec![hit("Q1", FAMILY, true)]),
+        ]);
+        let statements_full = Person::resolve(&["Otto"], "von bismarck", "bismarck", &lookup_full);
+        assert_eq!(
+            property_values(&statements_full, "P734"),
+            vec!["Q2".to_string()]
+        );
+
+        // The full phrase has no family-name hit, so the bare last word is used.
+        let lookup_core = HashMap::from([("bismarck".to_string(), vec![hit("Q1", FAMILY, true)])]);
+        let statements_core = Person::resolve(&["Otto"], "von bismarck", "bismarck", &lookup_core);
+        assert_eq!(
+            property_values(&statements_core, "P734"),
+            vec!["Q1".to_string()]
+        );
+
+        // Ambiguous family names are not recorded.
+        let lookup_ambiguous = HashMap::from([(
+            "manske".to_string(),
+            vec![hit("Q1", FAMILY, true), hit("Q2", FAMILY, true)],
+        )]);
+        let statements_ambiguous =
+            Person::resolve(&["Heinrich"], "manske", "manske", &lookup_ambiguous);
+        assert!(property_values(&statements_ambiguous, "P734").is_empty());
+    }
+
+    #[test]
+    fn test_resolve_gender_uses_first_confident_given_name() {
+        let lookup = HashMap::from([
+            ("rainer".to_string(), vec![hit("Q10", MALE | GIVEN, true)]),
+            ("maria".to_string(), vec![hit("Q20", FEMALE | GIVEN, true)]),
+        ]);
+        let statements = Person::resolve(&["Rainer", "Maria"], "rilke", "rilke", &lookup);
+        assert_eq!(
+            property_values(&statements, "P21"),
+            vec![Q_MALE_GENDER.to_string()]
+        );
+        assert_eq!(
+            property_values(&statements, "P735"),
+            vec!["Q10".to_string(), "Q20".to_string()]
+        );
+    }
+
+    #[test]
+    fn test_resolve_deduplicates_given_names() {
+        let lookup = HashMap::from([("anna".to_string(), vec![hit("Q1", FEMALE | GIVEN, true)])]);
+        let statements = Person::resolve(&["Anna", "Anna"], "smith", "smith", &lookup);
+        assert_eq!(property_values(&statements, "P735"), vec!["Q1".to_string()]);
+        assert_eq!(
+            property_values(&statements, "P21"),
+            vec![Q_FEMALE_GENDER.to_string()]
+        );
     }
 }

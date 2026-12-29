@@ -374,14 +374,40 @@ mod tests {
     }
 
     fn statement_json(id: &str, property: &str, content: serde_json::Value) -> serde_json::Value {
+        statement_json_rank(id, property, content, "normal")
+    }
+
+    fn statement_json_rank(
+        id: &str,
+        property: &str,
+        content: serde_json::Value,
+        rank: &str,
+    ) -> serde_json::Value {
         serde_json::json!({
             "id": format!("Q1${id}"),
             "property": {"id": property},
             "value": {"type": "value", "content": content},
-            "rank": "normal",
+            "rank": rank,
             "qualifiers": [],
             "references": []
         })
+    }
+
+    fn patch_ops(patch: &impl Patch) -> Vec<String> {
+        let mut ops: Vec<String> = patch
+            .patch()
+            .iter()
+            .map(|op| {
+                let op = serde_json::to_value(op).unwrap();
+                format!(
+                    "{} {}",
+                    op["op"].as_str().unwrap(),
+                    op["path"].as_str().unwrap()
+                )
+            })
+            .collect();
+        ops.sort();
+        ops
     }
 
     #[tokio::test]
@@ -464,6 +490,31 @@ mod tests {
         }))
         .unwrap();
         let isbn = ISBN2wiki::extract_isbn(&statements).unwrap();
+        assert_eq!(isbn.isbn13_digits(), "9782267027006");
+    }
+
+    #[test]
+    fn test_extract_isbn_handles_missing_and_invalid_values() {
+        let empty = Statements::from_json(&serde_json::json!({})).unwrap();
+        assert!(ISBN2wiki::extract_isbn(&empty).is_none());
+
+        let non_string = Statements::from_json(&serde_json::json!({
+            "P212": [statement_json(
+                "1",
+                "P212",
+                serde_json::json!({"amount": "+1", "unit": "1"}),
+            )],
+        }))
+        .unwrap();
+        assert!(ISBN2wiki::extract_isbn(&non_string).is_none());
+
+        // An invalid P212 value falls through to P957.
+        let invalid_p212 = Statements::from_json(&serde_json::json!({
+            "P212": [statement_json("1", "P212", "not-an-isbn".into())],
+            "P957": [statement_json("2", "P957", "2-267-02700-3".into())],
+        }))
+        .unwrap();
+        let isbn = ISBN2wiki::extract_isbn(&invalid_p212).expect("falls back to P957");
         assert_eq!(isbn.isbn13_digits(), "9782267027006");
     }
 
@@ -565,6 +616,36 @@ mod tests {
         assert!(!values.contains_key("P1476"));
         assert!(!values.contains_key("P1680"));
         assert!(values.contains_key("P2093"));
+    }
+
+    #[test]
+    fn test_add_book_skips_blank_metadata_and_keeps_all_authors() {
+        let mut isbn2wiki = ISBN2wiki::new("9782267027006").unwrap();
+        let mut google = book(Source::GoogleBooks);
+        google.ids.google_books = Some("abc".to_string());
+        google.title = "   ".to_string();
+        google.subtitle = Some("  ".to_string());
+        google.authors = vec!["First Author".to_string(), "Second Author".to_string()];
+        google.pages = None;
+        google.year = String::new();
+        isbn2wiki.add_book(&google);
+
+        let values = values(&isbn2wiki);
+        assert!(!values.contains_key("P1476"), "blank title is skipped");
+        assert!(!values.contains_key("P1680"), "blank subtitle is skipped");
+        assert!(
+            !values.contains_key("P1104"),
+            "missing page count is skipped"
+        );
+        assert!(!values.contains_key("P577"), "missing year is skipped");
+        assert_eq!(
+            values["P2093"],
+            [
+                DataValue::String("First Author".to_string()),
+                DataValue::String("Second Author".to_string()),
+            ]
+        );
+        assert_eq!(values["P31"], [DataValue::Entity("Q571".to_string())]);
     }
 
     #[test]
@@ -698,27 +779,74 @@ mod tests {
         isbn2wiki.add_reference("P648", DataValue::String("OL1M".to_string()), source);
 
         let patch = isbn2wiki.generate_patch("Q1").unwrap();
-        let mut ops: Vec<_> = patch
-            .patch()
-            .iter()
-            .map(|op| {
-                let op = serde_json::to_value(op).unwrap();
-                format!(
-                    "{} {}",
-                    op["op"].as_str().unwrap(),
-                    op["path"].as_str().unwrap()
-                )
-            })
-            .collect();
-        ops.sort();
         // Existing ISBNs: untouched. Same page count: referenced. Year of an
         // existing month: skipped. New ID: added.
         assert_eq!(
-            ops,
+            patch_ops(&patch),
             [
                 "add /statements/P1104/0/references/0",
                 "add /statements/P648/-",
             ]
+        );
+    }
+
+    /// An `ISBN2wiki` with existing P675 statements and a new P675 value that
+    /// carries a real reference, so the rank filter's choice shows up as an op.
+    fn with_existing_p675(statements: &[serde_json::Value]) -> ISBN2wiki {
+        let existing = Statements::from_json(&serde_json::json!({ "P675": statements })).unwrap();
+        let mut ret = ISBN2wiki {
+            existing,
+            ..ISBN2wiki::new("9782267027006").unwrap()
+        };
+        ret.add_reference(
+            "P675",
+            DataValue::String("abc".to_string()),
+            Reference::prop("P648", "OL1M"),
+        );
+        ret
+    }
+
+    fn p675_ops(isbn2wiki: &ISBN2wiki) -> Vec<String> {
+        patch_ops(&isbn2wiki.generate_patch("Q1").unwrap())
+            .into_iter()
+            .filter(|op| op.contains("/statements/P675"))
+            .collect()
+    }
+
+    #[test]
+    fn test_generate_patch_skips_ambiguous_existing_values() {
+        let isbn2wiki = with_existing_p675(&[
+            statement_json("0", "P675", "abc".into()),
+            statement_json("1", "P675", "abc".into()),
+        ]);
+        assert!(
+            p675_ops(&isbn2wiki).is_empty(),
+            "two equal statements are too ambiguous to patch"
+        );
+    }
+
+    #[test]
+    fn test_generate_patch_ignores_deprecated_existing_value() {
+        let isbn2wiki = with_existing_p675(&[
+            statement_json_rank("0", "P675", "abc".into(), "deprecated"),
+            statement_json_rank("1", "P675", "abc".into(), "normal"),
+        ]);
+        assert_eq!(
+            p675_ops(&isbn2wiki),
+            ["add /statements/P675/1/references/0"]
+        );
+    }
+
+    #[test]
+    fn test_generate_patch_prefers_preferred_existing_value() {
+        let isbn2wiki = with_existing_p675(&[
+            statement_json_rank("0", "P675", "abc".into(), "normal"),
+            statement_json_rank("1", "P675", "abc".into(), "normal"),
+            statement_json_rank("2", "P675", "abc".into(), "preferred"),
+        ]);
+        assert_eq!(
+            p675_ops(&isbn2wiki),
+            ["add /statements/P675/2/references/0"]
         );
     }
 }

@@ -768,4 +768,49 @@ mod tests {
         assert!(search_results_page(query, &[]).contains("No results found"));
         assert!(search_results_page(query, &["Q42".to_string()]).contains("<tt>Q42</tt>"));
     }
+
+    #[tokio::test]
+    async fn test_rate_limiter_allows_limit_then_rejects() {
+        let limiter = RateLimiter::new(2, Duration::from_millis(20));
+        assert!(limiter.check().await);
+        assert!(limiter.check().await);
+        assert!(
+            !limiter.check().await,
+            "third request within the window is limited"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(limiter.check().await, "window has elapsed");
+    }
+
+    #[tokio::test]
+    async fn test_rate_limiter_zero_limit_rejects_all() {
+        let limiter = RateLimiter::new(0, RATE_LIMIT_WINDOW);
+        assert!(!limiter.check().await);
+    }
+
+    #[tokio::test]
+    async fn test_rate_limit_middleware_returns_429_after_limit() {
+        use axum::body::Body;
+        use axum::http::Request;
+        use tower::ServiceExt;
+
+        async fn ok() -> &'static str {
+            "ok"
+        }
+        let app = Router::new()
+            .route("/", get(ok))
+            .layer(middleware::from_fn_with_state(
+                RateLimiter::new(1, RATE_LIMIT_WINDOW),
+                rate_limit_middleware,
+            ));
+        let request = || Request::builder().uri("/").body(Body::empty()).unwrap();
+        assert_eq!(
+            app.clone().oneshot(request()).await.unwrap().status(),
+            StatusCode::OK
+        );
+        assert_eq!(
+            app.clone().oneshot(request()).await.unwrap().status(),
+            StatusCode::TOO_MANY_REQUESTS
+        );
+    }
 }

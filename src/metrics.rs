@@ -83,7 +83,13 @@ pub fn start_telemetry() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::Router;
+    use axum::body::Body;
+    use axum::http::Request;
+    use axum::routing::get;
     use serde_json::json;
+    use std::sync::atomic::Ordering;
+    use tower::ServiceExt;
 
     #[test]
     fn test_telemetry_config_reads_block() {
@@ -103,5 +109,90 @@ mod tests {
             let tc = telemetry_config(config.as_ref());
             assert!(tc.url.is_none() && tc.token.is_none());
         }
+    }
+
+    async fn route_label_handler(req: axum::extract::Request) -> String {
+        route_label(&req)
+    }
+
+    #[tokio::test]
+    async fn test_route_label_uses_matched_path_template() {
+        let app = Router::new().route("/items/{item}", get(route_label_handler));
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/items/Q42")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(std::str::from_utf8(&body).unwrap(), "/items/{item}");
+    }
+
+    #[test]
+    fn test_route_label_unmatched_request() {
+        let request = Request::builder().uri("/nope").body(Body::empty()).unwrap();
+        assert_eq!(route_label(&request), "unmatched");
+    }
+
+    #[tokio::test]
+    async fn test_middleware_counts_requests_and_errors() {
+        async fn ok() -> &'static str {
+            "ok"
+        }
+        async fn fail() -> StatusCode {
+            StatusCode::INTERNAL_SERVER_ERROR
+        }
+        let app = Router::new()
+            .route("/ok", get(ok))
+            .route("/fail", get(fail))
+            .layer(axum::middleware::from_fn(middleware));
+        let request = |uri: &str| Request::builder().uri(uri).body(Body::empty()).unwrap();
+
+        let total_before = TOTAL_REQUESTS.load(Ordering::Relaxed);
+        let errors_before = ERROR_RESPONSES.load(Ordering::Relaxed);
+        assert_eq!(
+            app.clone().oneshot(request("/ok")).await.unwrap().status(),
+            StatusCode::OK
+        );
+        assert_eq!(
+            app.clone()
+                .oneshot(request("/fail"))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+        assert!(TOTAL_REQUESTS.load(Ordering::Relaxed) >= total_before + 2);
+        assert!(ERROR_RESPONSES.load(Ordering::Relaxed) > errors_before);
+    }
+
+    #[tokio::test]
+    async fn test_metrics_handler_reports_current_counters() {
+        TOTAL_REQUESTS.fetch_add(3, Ordering::Relaxed);
+        let before = TOTAL_REQUESTS.load(Ordering::Relaxed);
+
+        let response = metrics_handler().await.into_response();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        assert!(
+            body.contains("# TYPE http_requests_total counter"),
+            "{body}"
+        );
+        assert!(body.contains("# TYPE http_errors_total counter"), "{body}");
+        let total = body
+            .lines()
+            .find(|line| line.starts_with("http_requests_total "))
+            .and_then(|line| line.split_whitespace().nth(1))
+            .and_then(|value| value.parse::<u64>().ok())
+            .expect("numeric request counter");
+        assert!(total >= before, "{body}");
     }
 }

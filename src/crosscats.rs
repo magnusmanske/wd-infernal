@@ -270,6 +270,24 @@ mod tests {
         json!({"claims": {"P31": claims}})
     }
 
+    fn item_with_p31_statements(contents: &[Value]) -> Item {
+        let statements: Vec<Value> = contents
+            .iter()
+            .enumerate()
+            .map(|(index, content)| {
+                json!({
+                    "id": format!("Q1${index}"),
+                    "property": {"id": "P31"},
+                    "value": {"type": "value", "content": content},
+                    "rank": "normal",
+                    "qualifiers": [],
+                    "references": []
+                })
+            })
+            .collect();
+        Item::from_json(&json!({"id": "Q1", "statements": {"P31": statements}})).unwrap()
+    }
+
     #[test]
     fn test_is_disambiguation() {
         assert!(CrossCats::is_disambiguation(&entity_with_p31(&[
@@ -295,5 +313,44 @@ mod tests {
         CrossCats::remove_local_page_already_in_category(Some(1), &results, &mut item_info);
         assert!(!item_info["Q1"].already_in_category);
         assert!(item_info["Q2"].already_in_category);
+    }
+
+    #[test]
+    fn test_validate_category_item() {
+        let category = item_with_p31_statements(&[json!("Q4167836")]);
+        assert_eq!(CrossCats::validate_category_item(&category), Ok(()));
+
+        // A category item may carry other P31 values besides the category class.
+        let mixed = item_with_p31_statements(&[json!("Q5"), json!("Q4167836")]);
+        assert_eq!(CrossCats::validate_category_item(&mixed), Ok(()));
+
+        let other = item_with_p31_statements(&[json!("Q5")]);
+        assert_eq!(
+            CrossCats::validate_category_item(&other),
+            Err(StatusCode::NOT_FOUND)
+        );
+
+        let quantity = item_with_p31_statements(&[json!({"amount": "+1", "unit": "1"})]);
+        assert_eq!(
+            CrossCats::validate_category_item(&quantity),
+            Err(StatusCode::NOT_FOUND)
+        );
+
+        let no_p31 = Item::from_json(&json!({"id": "Q1"})).unwrap();
+        assert_eq!(
+            CrossCats::validate_category_item(&no_p31),
+            Err(StatusCode::NOT_FOUND)
+        );
+    }
+
+    #[tokio::test]
+    async fn test_get_category_item_rejects_invalid_id() {
+        for id in ["", "Q", "not-an-item", "P31", "Q1/../x"] {
+            assert_eq!(
+                CrossCats::get_category_item(id).await.unwrap_err(),
+                StatusCode::BAD_REQUEST,
+                "{id}"
+            );
+        }
     }
 }

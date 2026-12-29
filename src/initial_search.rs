@@ -137,6 +137,37 @@ mod tests {
     }
 
     #[test]
+    fn test_generate_query_parameters_edge_cases() {
+        for (query, q1, q2) in [
+            // No input: patterns matching only the empty string.
+            ("", "", "^$"),
+            // No initials: the whole query is matched literally.
+            ("Maria", "Maria", "^Maria$"),
+            // Lowercase single letters are not initials.
+            ("h.m.Manske", "h.m.Manske", r"^h\.m\.Manske$"),
+            // Several initials separated by literal text.
+            ("A. B. Smith", "A%_B%_Smith", "^A.*? B.*? Smith$"),
+        ] {
+            let expected = params! { "q1" => q1, "q2" => q2 };
+            assert_eq!(
+                InitialSearch::generate_query_parameters(query),
+                expected,
+                "{query}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_escape_like() {
+        assert_eq!(InitialSearch::escape_like("plain text"), "plain text");
+        assert_eq!(
+            InitialSearch::escape_like(r"back\slash %underscore_"),
+            r"back\\slash \%underscore\_"
+        );
+        assert_eq!(InitialSearch::escape_like(""), "");
+    }
+
+    #[test]
     #[ignore = "needs the databases, see run_live_tests.sh"]
     fn test_initial_search() {
         database::block_on(async {
