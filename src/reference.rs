@@ -46,8 +46,9 @@ impl DataValue {
                 language: language.to_string(),
                 text: label.to_string(),
             },
-            DataValue::String(s) => StatementValueContent::String(s.to_string()),
-            DataValue::Entity(e) => StatementValueContent::String(e.to_string()),
+            DataValue::String(s) | DataValue::Entity(s) => {
+                StatementValueContent::String(s.to_string())
+            }
             DataValue::Date { time, precision } => StatementValueContent::Time {
                 time: time.to_string(),
                 precision: precision.to_owned(),
@@ -185,28 +186,22 @@ impl Reference {
     }
 
     pub fn as_ref_group(&self) -> Option<wikibase_rest_api::Reference> {
+        let (property, value, datatype) = match (&self.property, &self.value, &self.url) {
+            (Some(property), Some(value), _) => {
+                (property.as_str(), value.as_str(), DataType::String)
+            }
+            (_, _, Some(url)) => ("P854", url.as_str(), DataType::Url),
+            _ => return None,
+        };
         let mut ret = wikibase_rest_api::Reference::default();
-        if let (Some(property), Some(value)) = (&self.property, &self.value) {
-            let p = PropertyType::new(
-                property.to_owned(),
-                Some(wikibase_rest_api::DataType::String),
-            );
-            let v = StatementValue::Value(StatementValueContent::String(value.to_owned()));
-            let pv = PropertyValue::new(p, v);
-            ret.parts_mut().push(pv);
-        } else if let Some(url) = &self.url {
-            let p = PropertyType::new("P854", Some(wikibase_rest_api::DataType::Url));
-            let v = StatementValue::Value(StatementValueContent::String(url.to_owned()));
-            let pv = PropertyValue::new(p, v);
-            ret.parts_mut().push(pv);
-        } else {
-            return None;
-        }
+        ret.parts_mut().push(PropertyValue::new(
+            PropertyType::new(property.to_owned(), Some(datatype)),
+            StatementValue::Value(StatementValueContent::String(value.to_owned())),
+        ));
 
-        let p = PropertyType::new("P813", Some(wikibase_rest_api::DataType::Time));
-        let v = DataValue::date(&Date::today())?.as_statement_value();
-        let pv = PropertyValue::new(p, v);
-        ret.parts_mut().push(pv);
+        let retrieved = PropertyType::new("P813", Some(DataType::Time));
+        let date = DataValue::date(&Date::today())?.as_statement_value();
+        ret.parts_mut().push(PropertyValue::new(retrieved, date));
         Some(ret)
     }
 }
