@@ -10,6 +10,7 @@ use std::{
     cell::OnceCell,
     cmp::Ordering,
     collections::{HashMap, HashSet},
+    future::Future,
     sync::{Arc, LazyLock},
 };
 use tokio::sync::Semaphore;
@@ -594,8 +595,20 @@ impl Referee {
             candidate_urls.truncate(MAX_WIKI_EXTLINK_URLS);
         }
 
-        stream::iter(candidate_urls)
+        let futures: Vec<_> = candidate_urls
+            .into_iter()
             .map(|url| async move { self.generate_url_candidate(&url).await })
+            .collect();
+        Self::collect_url_candidates(futures).await
+    }
+
+    /// Fetches `futures` at most [`MAX_FETCHES_PER_REQUEST`] at a time,
+    /// dropping failed candidates, and keys the rest by URL.
+    async fn collect_url_candidates<F>(futures: Vec<F>) -> UniqueUrlCandidates
+    where
+        F: Future<Output = Option<UrlCandidate>>,
+    {
+        stream::iter(futures)
             .buffer_unordered(MAX_FETCHES_PER_REQUEST)
             .filter_map(|uc| async move { uc })
             .map(|uc| (uc.url.clone(), uc))
@@ -649,15 +662,28 @@ impl Referee {
     }
 
     async fn generate_url_candidate(&self, url: &str) -> Option<UrlCandidate> {
-        let contents = self.get_contents_from_url(url).await;
+        self.fetch_url_candidate(url.to_string(), UrlType::WikiExternal, None, None)
+            .await
+    }
+
+    /// Fetches `url` and turns its contents into a candidate; `None` if it
+    /// could not be loaded or is empty.
+    async fn fetch_url_candidate(
+        &self,
+        url: String,
+        url_type: UrlType,
+        property: Option<String>,
+        external_id: Option<String>,
+    ) -> Option<UrlCandidate> {
+        let contents = self.get_contents_from_url(&url).await;
         if contents.is_empty() {
             return None;
         }
         Some(Self::url_candidate(
-            url.to_string(),
-            UrlType::WikiExternal,
-            None,
-            None,
+            url,
+            url_type,
+            property,
+            external_id,
             &contents,
         ))
     }
@@ -806,12 +832,7 @@ impl Referee {
             let future = self.get_url_candidate_from_external_id(property, external_id, url);
             futures.push(future);
         }
-        stream::iter(futures)
-            .buffer_unordered(MAX_FETCHES_PER_REQUEST)
-            .filter_map(|uc| async move { uc })
-            .map(|uc| (uc.url.to_string(), uc))
-            .collect()
-            .await
+        Self::collect_url_candidates(futures).await
     }
 
     async fn get_url_candidate_from_external_id(
@@ -820,17 +841,13 @@ impl Referee {
         external_id: &str,
         url: String,
     ) -> Option<UrlCandidate> {
-        let contents = self.get_contents_from_url(&url).await;
-        if contents.is_empty() {
-            return None;
-        }
-        Some(Self::url_candidate(
+        self.fetch_url_candidate(
             url,
             UrlType::ExternalId,
             Some(property.to_string()),
             Some(external_id.to_string()),
-            &contents,
-        ))
+        )
+        .await
     }
 
     fn get_string_values_for_property(item: &Entity, property: &str) -> Vec<String> {
