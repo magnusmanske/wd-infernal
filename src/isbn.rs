@@ -233,6 +233,16 @@ impl ISBN2wiki {
         }
     }
 
+    /// Every collected `(property, value, references)` row, in property and
+    /// value order.
+    fn value_rows(&self) -> impl Iterator<Item = (&str, &DataValue, &HashSet<Reference>)> {
+        self.values.iter().flat_map(|(property, dv2refs)| {
+            dv2refs
+                .iter()
+                .map(move |(datavalue, references)| (property.as_str(), datavalue, references))
+        })
+    }
+
     /// A statement for `property` with `datavalue` and `references`.
     fn new_statement(
         property: &str,
@@ -250,15 +260,13 @@ impl ISBN2wiki {
     pub fn generate_item(&self) -> Result<Item> {
         let mut ret = Item::default();
 
-        for (property, dv2refs) in &self.values {
-            for (datavalue, references) in dv2refs {
-                let statement = Self::new_statement(property, datavalue, references);
-                ret.statements_mut()
-                    .statements_mut()
-                    .entry(property.to_owned())
-                    .or_default()
-                    .push(statement);
-            }
+        for (property, datavalue, references) in self.value_rows() {
+            let statement = Self::new_statement(property, datavalue, references);
+            ret.statements_mut()
+                .statements_mut()
+                .entry(property.to_owned())
+                .or_default()
+                .push(statement);
         }
 
         // TODO labels etc
@@ -271,52 +279,50 @@ impl ISBN2wiki {
         EntityId::new(item_id)?; // Validates the ID
         let mut statements_new = self.existing.clone();
 
-        for (property, dv2refs) in &self.values {
-            for (datavalue, references) in dv2refs {
-                let mut statements: Vec<&mut Statement> = vec![];
-                let mut stated_more_precisely = false;
-                if let Some(existing) = statements_new.statements_mut().get_mut(property) {
-                    for statement in existing.iter_mut() {
-                        match datavalue.compare(statement.value()) {
-                            ValueMatch::Same => statements.push(statement),
-                            ValueMatch::MorePrecise => stated_more_precisely = true,
-                            ValueMatch::Different => {}
-                        }
+        for (property, datavalue, references) in self.value_rows() {
+            let mut statements: Vec<&mut Statement> = vec![];
+            let mut stated_more_precisely = false;
+            if let Some(existing) = statements_new.statements_mut().get_mut(property) {
+                for statement in existing.iter_mut() {
+                    match datavalue.compare(statement.value()) {
+                        ValueMatch::Same => statements.push(statement),
+                        ValueMatch::MorePrecise => stated_more_precisely = true,
+                        ValueMatch::Different => {}
                     }
                 }
+            }
 
-                // If more than one statement, remove deprecated, and keep only
-                // preferred if there is at least one
-                if statements.len() > 1 {
-                    statements.retain(|s| *s.rank() != StatementRank::Deprecated);
-                    if statements
-                        .iter()
-                        .any(|s| *s.rank() == StatementRank::Preferred)
-                    {
-                        statements.retain(|s| *s.rank() == StatementRank::Preferred);
-                    }
+            // If more than one statement, remove deprecated, and keep only
+            // preferred if there is at least one
+            if statements.len() > 1 {
+                statements.retain(|s| *s.rank() != StatementRank::Deprecated);
+                if statements
+                    .iter()
+                    .any(|s| *s.rank() == StatementRank::Preferred)
+                {
+                    statements.retain(|s| *s.rank() == StatementRank::Preferred);
                 }
+            }
 
-                if statements.len() > 1 {
-                    // More than one possible statement, not sure which, skip
-                    continue;
-                }
+            if statements.len() > 1 {
+                // More than one possible statement, not sure which, skip
+                continue;
+            }
 
-                // Only one or no statements, add references to existing,
-                // or create new statement with references
-                match statements.first_mut() {
-                    Some(statement) => Self::add_new_references_to_statement(statement, references),
-                    // A less precise duplicate would only add noise
-                    None if stated_more_precisely => {}
-                    None => {
-                        let statement = Self::new_statement(property, datavalue, references);
-                        drop(statements);
-                        statements_new
-                            .statements_mut()
-                            .entry(property.to_owned())
-                            .or_default()
-                            .push(statement);
-                    }
+            // Only one or no statements, add references to existing,
+            // or create new statement with references
+            match statements.first_mut() {
+                Some(statement) => Self::add_new_references_to_statement(statement, references),
+                // A less precise duplicate would only add noise
+                None if stated_more_precisely => {}
+                None => {
+                    let statement = Self::new_statement(property, datavalue, references);
+                    drop(statements);
+                    statements_new
+                        .statements_mut()
+                        .entry(property.to_owned())
+                        .or_default()
+                        .push(statement);
                 }
             }
         }
