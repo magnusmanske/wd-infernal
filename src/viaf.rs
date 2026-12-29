@@ -52,6 +52,16 @@ fn nss(nsid: usize, postfix: &str) -> String {
     format!("ns{nsid}:{postfix}")
 }
 
+/// `value` as references to its elements: an array's items, or a lone object
+/// as a single-element list. Anything else is empty.
+fn as_values(value: &Value) -> Vec<&Value> {
+    match value {
+        Value::Array(values) => values.iter().collect(),
+        Value::Object(_) => vec![value],
+        _ => Vec::new(),
+    }
+}
+
 pub async fn search_viaf_for_local_names(query: &str) -> Result<Vec<Record>> {
     let encoded_query = urlencoding::encode(query);
     let url = format!(
@@ -70,14 +80,9 @@ pub async fn search_viaf_for_local_names(query: &str) -> Result<Vec<Record>> {
 
     let value: Value = response.json().await?;
     let records = &value["searchRetrieveResponse"]["records"]["record"];
-    let records: Vec<Value> = match records {
-        Value::Array(records) => records.to_owned(),
-        Value::Object(_) => vec![records.to_owned()],
-        _ => Vec::new(),
-    };
 
-    Ok(records
-        .iter()
+    Ok(as_values(records)
+        .into_iter()
         .enumerate()
         .filter_map(|(index, record)| extract_local_name(index + 2, record))
         .collect())
@@ -96,11 +101,7 @@ fn extract_local_name(ns: usize, record: &Value) -> Option<Record> {
         .to_string();
     let data = &cluster[nss(ns, "mainHeadings")][nss(ns, "data")];
     let label = data[nss(ns, "text")].as_str()?.to_string();
-    let main_headings: Vec<&Value> = match data {
-        Value::Object(_) => vec![data],
-        Value::Array(headings) => headings.iter().collect(),
-        _ => vec![],
-    };
+    let main_headings = as_values(data);
     let mut ids = vec![RecordId {
         code: "VIAF".to_string(),
         id: id.clone(),
@@ -131,6 +132,15 @@ mod tests {
         assert_eq!(nss(1, "foo"), "ns1:foo");
         assert_eq!(nss(2, "VIAFCluster"), "ns2:VIAFCluster");
         assert_eq!(nss(10, "text"), "ns10:text");
+    }
+
+    #[test]
+    fn test_as_values() {
+        let array = json!([1, 2]);
+        assert_eq!(as_values(&array).len(), 2);
+        let object = json!({"a": 1});
+        assert_eq!(as_values(&object), vec![&object]);
+        assert!(as_values(&Value::Null).is_empty());
     }
 
     /// Build a minimal well-formed VIAF record JSON value using namespace 2.
