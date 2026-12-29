@@ -53,7 +53,6 @@ use wikibase_rest_api::Patch as _;
 pub mod change_wiki;
 pub mod crosscats;
 pub mod database;
-pub mod given_names;
 pub mod initial_search;
 pub mod isbn;
 pub mod location;
