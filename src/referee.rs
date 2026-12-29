@@ -133,7 +133,7 @@ const BAD_PROP_STATEMENT: &[(&str, &str)] = &[
 
 type UniqueUrlCandidates = HashMap<String, UrlCandidate>;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum UrlType {
     WikiExternal,
     ExternalId,
@@ -146,7 +146,7 @@ struct EntityStatement {
     claim: Statement,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UrlCandidate {
     url: String,
     url_type: UrlType,
@@ -157,7 +157,7 @@ pub struct UrlCandidate {
     text: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, PartialOrd, Eq, Ord)]
+#[derive(Debug, Clone, Serialize, PartialEq, PartialOrd, Eq, Ord)]
 pub struct TextPart {
     before: String,
     regexp_match: String,
@@ -212,7 +212,7 @@ impl SearchPattern {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize)]
 pub struct ConciseUrlCandidate {
     statement_id: String,
     url: String,
@@ -473,37 +473,28 @@ impl Referee {
         &self,
         entity: &str,
     ) -> Result<Vec<EntityStatement>> {
-        let mut ret = Vec::new();
         let entity = entity.trim().to_uppercase();
         self.entities.load_entity(&self.api, &entity).await?;
 
         let Some(item) = self.entities.get_entity(&entity) else {
-            return Ok(ret);
+            return Ok(Vec::new());
         };
 
-        let claims = item.claims();
-
-        for claim in claims {
-            let property = claim.property();
-            if NO_REFS_FOR_PROPERTIES.contains(&property) {
-                continue;
-            }
-
-            let mainsnak = claim.main_snak();
-            let datatype = mainsnak.datatype().to_owned();
-            if datatype == SnakDataType::ExternalId || datatype == SnakDataType::CommonsMedia {
-                continue; // No refs for external IDs or media
-            }
-
-            let statement = EntityStatement {
-                property: property.to_string(),
+        Ok(item
+            .claims()
+            .iter()
+            .filter(|claim| !NO_REFS_FOR_PROPERTIES.contains(&claim.property()))
+            .filter(|claim| {
+                !matches!(
+                    claim.main_snak().datatype(),
+                    SnakDataType::ExternalId | SnakDataType::CommonsMedia
+                )
+            })
+            .map(|claim| EntityStatement {
+                property: claim.property().to_string(),
                 claim: claim.clone(),
-            };
-
-            ret.push(statement);
-        }
-
-        Ok(ret)
+            })
+            .collect())
     }
 
     fn html2text(html: &str) -> String {
@@ -617,14 +608,13 @@ impl Referee {
             candidate_urls.truncate(MAX_WIKI_EXTLINK_URLS);
         }
 
-        let url_candidates: HashMap<String, UrlCandidate> = stream::iter(candidate_urls)
+        stream::iter(candidate_urls)
             .map(|url| async move { self.generate_url_candidate(&url).await })
             .buffer_unordered(MAX_FETCHES_PER_REQUEST)
             .filter_map(|uc| async move { uc })
             .map(|uc| (uc.url.clone(), uc))
             .collect()
-            .await;
-        url_candidates
+            .await
     }
 
     async fn load_json_from_url(&self, url: &str) -> Option<Value> {
@@ -633,7 +623,7 @@ impl Referee {
     }
 
     fn generate_url_candidates_for_wiki_page(json: &Value) -> Vec<String> {
-        let mut had_url = HashSet::new();
+        let mut seen = HashSet::new();
         let pages_obj = json
             .get("query")
             .and_then(|q| q.get("pages"))
@@ -647,7 +637,7 @@ impl Referee {
             .flatten()
             .filter_map(|link| link.get("*")?.as_str())
             .filter(|url| url.starts_with("http") && !RE_WIKI.is_match(url))
-            .filter(|&url| had_url.insert(url.to_string()))
+            .filter(|&url| seen.insert(url.to_string()))
             .map(|url| url.to_string())
             .collect()
     }
@@ -758,7 +748,7 @@ impl Referee {
         Ok(())
     }
 
-    fn add_stated_in_to_url_candidate(&self, uc: &mut UrlCandidate) -> Option<String> {
+    fn add_stated_in_to_url_candidate(&self, uc: &UrlCandidate) -> Option<String> {
         let property = uc.property.as_ref()?;
         let prop = self.entities.get_entity(property)?;
         let claims = prop.claims_with_property("P9073");
@@ -774,25 +764,22 @@ impl Referee {
         let Some(item) = self.entities.get_entity(entity) else {
             return HashMap::new();
         };
-        let mut prop_id = Vec::new();
-        let claims = item.claims();
-        for claim in claims {
-            let mainsnak = claim.main_snak();
-            let datatype = mainsnak.datatype().to_owned();
-            if datatype != SnakDataType::ExternalId {
-                continue; // Skip other than external IDs
-            }
-            if let Some(datavalue) = mainsnak.data_value() {
-                let value = datavalue.value();
-                let property = claim.property();
-                match value {
+        let mut prop_id: Vec<(String, String)> = item
+            .claims()
+            .iter()
+            .filter_map(|claim| {
+                let mainsnak = claim.main_snak();
+                if !matches!(mainsnak.datatype(), SnakDataType::ExternalId) {
+                    return None;
+                }
+                match mainsnak.data_value().as_ref()?.value() {
                     wikibase::Value::StringValue(external_id) => {
-                        prop_id.push((property.to_string(), external_id.to_string()));
+                        Some((claim.property().to_string(), external_id.to_string()))
                     }
-                    _ => continue,
-                };
-            }
-        }
+                    _ => None,
+                }
+            })
+            .collect();
         prop_id.sort();
         prop_id.dedup();
 
@@ -866,7 +853,7 @@ impl Referee {
             .into_iter()
             .filter_map(|statement| {
                 let mainsnak = statement.main_snak();
-                let data_value = mainsnak.data_value().to_owned()?;
+                let data_value = mainsnak.data_value().as_ref()?;
                 match data_value.value() {
                     wikibase::Value::StringValue(s) => Some(s.to_owned()),
                     _ => None,
@@ -1110,13 +1097,9 @@ impl Referee {
             return Ok(false);
         };
 
-        for (property, target) in UNSUPPORTED_ENTITY_MARKERS {
-            if item.has_target_entity(*property, *target) {
-                return Ok(false);
-            }
-        }
-
-        Ok(true)
+        Ok(!UNSUPPORTED_ENTITY_MARKERS
+            .iter()
+            .any(|(property, target)| item.has_target_entity(*property, *target)))
     }
 
     /// Hard deadline for a single referee run.
