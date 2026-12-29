@@ -223,16 +223,7 @@ impl Person {
     /// misses are fetched from the Toolforge DB, falling back to the Wikidata
     /// API when no DB connection is available.
     async fn gather_hits(tokens: &[&str]) -> NameHitMap {
-        let mut result: NameHitMap = HashMap::new();
-        let mut misses: Vec<TokenQuery> = Vec::new();
-        for query in Self::token_queries(tokens) {
-            match NAME_CACHE.get(query.key.as_str()) {
-                Some(hits) => {
-                    result.insert(query.key, hits);
-                }
-                None => misses.push(query),
-            }
-        }
+        let (mut result, misses) = Self::cached(Self::token_queries(tokens));
         if misses.is_empty() {
             return result;
         }
@@ -256,19 +247,26 @@ impl Person {
         result
     }
 
-    /// Fetch and cache the hits for `tokens`, which are not in the cache yet.
-    async fn lookup(tokens: &[TokenQuery]) -> NameHitMap {
+    /// Splits `queries` into the cached hits by token key and the remaining
+    /// cache misses.
+    fn cached(queries: impl IntoIterator<Item = TokenQuery>) -> (NameHitMap, Vec<TokenQuery>) {
         let mut result = NameHitMap::new();
         let mut misses = Vec::new();
-        for token in tokens {
-            match NAME_CACHE.get(token.key.as_str()) {
-                // Another round may have looked it up in the meantime.
+        for query in queries {
+            match NAME_CACHE.get(query.key.as_str()) {
                 Some(hits) => {
-                    result.insert(token.key.clone(), hits);
+                    result.insert(query.key, hits);
                 }
-                None => misses.push(token.clone()),
+                None => misses.push(query),
             }
         }
+        (result, misses)
+    }
+
+    /// Fetch and cache the hits for `tokens`, which are not in the cache yet.
+    async fn lookup(tokens: &[TokenQuery]) -> NameHitMap {
+        // Another round may have looked these up in the meantime.
+        let (mut result, misses) = Self::cached(tokens.iter().cloned());
         if misses.is_empty() {
             return result;
         }
