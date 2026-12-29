@@ -582,10 +582,11 @@ impl Person {
         let mut used: HashSet<String> = HashSet::new();
         for token in first_names {
             let pool = Self::class_pool(get(token), GIVEN_NAME_MASK);
-            if let Some(hit) = Self::choose_given_name(&pool, resolved_gender) {
-                if used.insert(hit.qid.clone()) {
-                    statements.push(Self::name_statement("P735", &hit.qid));
-                }
+            let Some(hit) = Self::choose_given_name(&pool, resolved_gender) else {
+                continue;
+            };
+            if used.insert(hit.qid.clone()) {
+                statements.push(Self::name_statement("P735", &hit.qid));
             }
         }
 
@@ -662,19 +663,20 @@ impl Person {
         } else {
             0
         };
-        if gender_bit != 0 {
-            if let Some(hit) = pool
-                .iter()
+        let preferred = if gender_bit == 0 {
+            None
+        } else {
+            pool.iter()
                 .copied()
                 .filter(|hit| hit.classes & gender_bit != 0)
                 .min_by(|a, b| a.qid.cmp(&b.qid))
-            {
-                return Some(hit);
-            }
-            // Fall through: the resolved gender has no matching item for this
-            // token (e.g. a middle name of the other gender); still record it
-            // when there is a single unambiguous candidate.
+        };
+        if let Some(hit) = preferred {
+            return Some(hit);
         }
+        // Fall through: the resolved gender has no matching item for this
+        // token (e.g. a middle name of the other gender); still record it
+        // when there is a single unambiguous candidate.
         let mut qids: Vec<&str> = pool.iter().map(|hit| hit.qid.as_str()).collect();
         qids.sort_unstable();
         qids.dedup();

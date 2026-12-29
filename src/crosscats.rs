@@ -260,13 +260,12 @@ impl CrossCats {
         item_info: &mut HashMap<String, ItemInfo>,
     ) {
         // Remove local items from the target language, if any
-        if let Some(index) = target_language_index {
-            if let Ok(target_results) = &results[index] {
-                for q in target_results {
-                    if let Some(info) = item_info.get_mut(q) {
-                        info.already_in_category = true;
-                    }
-                }
+        let target_results = target_language_index
+            .and_then(|index| results.get(index))
+            .and_then(|result| result.as_ref().ok());
+        for q in target_results.into_iter().flatten() {
+            if let Some(info) = item_info.get_mut(q) {
+                info.already_in_category = true;
             }
         }
     }

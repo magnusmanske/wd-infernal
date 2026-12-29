@@ -498,10 +498,13 @@ impl Referee {
         let mut ret = html.replace('\n', " ");
 
         // Extract body content if present
-        if let Some(body_pos) = ret.find("<body") {
-            if let Some(close_pos) = ret[body_pos..].find('>') {
-                ret.drain(..body_pos + close_pos + 1);
-            }
+        let body_start = ret.find("<body").and_then(|body_pos| {
+            ret[body_pos..]
+                .find('>')
+                .map(|close_pos| body_pos + close_pos + 1)
+        });
+        if let Some(start) = body_start {
+            ret.drain(..start);
         }
         if let Some(end_body_pos) = ret.find("</body>") {
             ret.truncate(end_body_pos);
@@ -1096,22 +1099,19 @@ impl Referee {
             let snaks = reference.snaks();
 
             // Check for reference URL (P854)
-            if Self::snak_string_values(snaks, "P854").any(|url| url == url_candidate.url) {
-                return true;
-            }
+            let has_url =
+                Self::snak_string_values(snaks, "P854").any(|url| url == url_candidate.url);
 
             // Check for reference prop=>value for external-id type
-            if url_candidate.url_type == UrlType::ExternalId {
-                if let (Some(ref_prop), Some(external_id)) =
-                    (&url_candidate.property, &url_candidate.external_id)
-                {
-                    if Self::snak_string_values(snaks, ref_prop).any(|s| s == external_id) {
-                        return true;
+            let has_external_id = url_candidate.url_type == UrlType::ExternalId
+                && match (&url_candidate.property, &url_candidate.external_id) {
+                    (Some(ref_prop), Some(external_id)) => {
+                        Self::snak_string_values(snaks, ref_prop).any(|s| s == external_id)
                     }
-                }
-            }
+                    _ => false,
+                };
 
-            false
+            has_url || has_external_id
         })
     }
 
@@ -1271,21 +1271,21 @@ impl Referee {
         ret.push(format!("{day_num:02}.{month_num:02}.{year}"));
         ret.push(format!("{day_num:02}/{month_num:02}/{year}"));
 
-        if let Some(lang_label) = MONTHS.get(&month_num) {
-            if let Some(long_short) = lang_label.get(language) {
-                let (long_month, short_month_opt) = long_short;
-                ret.push(format!("{day_num}. {long_month} {year}"));
-                ret.push(format!("{day_num:02}. {long_month} {year}"));
-                ret.push(format!("{day_num} {long_month} {year}"));
-                ret.push(format!("{long_month} {day_num}, {year}"));
-                ret.push(format!("{year}, {day_num} {long_month}"));
+        if let Some((long_month, short_month_opt)) = MONTHS
+            .get(&month_num)
+            .and_then(|lang_label| lang_label.get(language))
+        {
+            ret.push(format!("{day_num}. {long_month} {year}"));
+            ret.push(format!("{day_num:02}. {long_month} {year}"));
+            ret.push(format!("{day_num} {long_month} {year}"));
+            ret.push(format!("{long_month} {day_num}, {year}"));
+            ret.push(format!("{year}, {day_num} {long_month}"));
 
-                if let Some(short_month) = short_month_opt {
-                    ret.push(format!("{day_num}. {short_month} {year}"));
-                    ret.push(format!("{short_month} {day_num}, {year}"));
-                    ret.push(format!("{short_month}. {day_num}, {year}"));
-                    ret.push(format!("{day_num:02}. {short_month} {year}"));
-                }
+            if let Some(short_month) = short_month_opt {
+                ret.push(format!("{day_num}. {short_month} {year}"));
+                ret.push(format!("{short_month} {day_num}, {year}"));
+                ret.push(format!("{short_month}. {day_num}, {year}"));
+                ret.push(format!("{day_num:02}. {short_month} {year}"));
             }
         }
 

@@ -55,20 +55,14 @@ impl Location {
             let year_to = b["year_to"]["value"]
                 .as_str()
                 .and_then(|y| y.parse::<i32>().ok());
-            if year_from.is_none() && year_to.is_none() {
-                no_years = Some(country);
-            } else if let (Some(year_from), Some(year_to)) = (&year_from, &year_to) {
-                if year >= *year_from && year <= *year_to {
+            match (year_from, year_to) {
+                (None, None) => no_years = Some(country),
+                (Some(from), Some(to)) if year >= from && year <= to => {
                     both_years = Some(country);
                 }
-            } else if let (Some(year_from), None) = (year_from, year_to) {
-                if year >= year_from {
-                    one_year = Some(country);
-                }
-            } else if let Some(year_to) = &year_to {
-                if year <= *year_to {
-                    one_year = Some(country);
-                }
+                (Some(from), None) if year >= from => one_year = Some(country),
+                (None, Some(to)) if year <= to => one_year = Some(country),
+                _ => {}
             }
         }
         let mut statements = vec![];

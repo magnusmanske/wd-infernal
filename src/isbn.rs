@@ -342,14 +342,15 @@ impl ISBN2wiki {
 
     fn add_new_references_to_statement(statement: &mut Statement, references: &HashSet<Reference>) {
         for reference in references {
-            if !statement
+            if statement
                 .references()
                 .iter()
                 .any(|ref_group| reference.is_equivalent(ref_group))
             {
-                if let Some(ref_group) = reference.as_ref_group() {
-                    statement.references_mut().push(ref_group);
-                }
+                continue;
+            }
+            if let Some(ref_group) = reference.as_ref_group() {
+                statement.references_mut().push(ref_group);
             }
         }
     }

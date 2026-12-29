@@ -1,5 +1,4 @@
 #![forbid(unsafe_code)]
-#![allow(clippy::collapsible_if)]
 #![warn(
     clippy::cognitive_complexity,
     clippy::dbg_macro,
