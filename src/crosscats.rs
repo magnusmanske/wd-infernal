@@ -60,7 +60,7 @@ impl CrossCats {
         }
         let results = join_all(futures).await;
 
-        // Extract and deduplicate items from results
+        // Count how many category results each item appears in.
         let items: Vec<String> = results
             .iter()
             .filter_map(|r| r.as_ref().ok())
@@ -68,19 +68,16 @@ impl CrossCats {
             .cloned()
             .collect();
 
-        let mut item_info = BTreeMap::new();
+        let mut item_info: BTreeMap<String, ItemInfo> = BTreeMap::new();
         for item in items.iter() {
-            item_info
-                .entry(item.to_owned())
-                .or_insert_with(|| ItemInfo {
-                    count: 0,
-                    local_page: None,
-                    already_in_category: false,
-                })
-                .count += 1;
+            item_info.entry(item.to_owned()).or_default().count += 1;
         }
 
-        Self::remove_local_page_already_in_category(target_language_index, results, &mut item_info);
+        Self::remove_local_page_already_in_category(
+            target_language_index,
+            &results,
+            &mut item_info,
+        );
         Self::get_local_pages(&target_wiki, &mut item_info).await?;
 
         // Remove non-local items, and those already in the category
@@ -90,16 +87,16 @@ impl CrossCats {
     }
 
     fn validate_category_item(category_item: &Item) -> Result<(), StatusCode> {
-        // Check if the item represents a category
         let is_category = category_item
             .statements()
             .property("P31")
             .iter()
-            .filter_map(|statement| match statement.value() {
-                StatementValue::Value(StatementValueContent::String(s)) => Some(s),
-                _ => None,
-            })
-            .any(|s| s == "Q4167836");
+            .any(|statement| {
+                matches!(
+                    statement.value(),
+                    StatementValue::Value(StatementValueContent::String(s)) if s == "Q4167836"
+                )
+            });
         if is_category {
             Ok(())
         } else {
@@ -157,7 +154,7 @@ impl CrossCats {
             .title()
             .split(':')
             .nth(1)
-            .unwrap_or("")
+            .unwrap_or_default()
             .to_string();
         let wiki = category_sitelink.wiki();
         let (language, project) = Self::get_language_project_for_wiki(wiki).await?;
@@ -255,7 +252,7 @@ impl CrossCats {
 
     fn remove_local_page_already_in_category(
         target_language_index: Option<usize>,
-        results: Vec<Result<Vec<String>, StatusCode>>,
+        results: &[Result<Vec<String>, StatusCode>],
         item_info: &mut BTreeMap<String, ItemInfo>,
     ) {
         // Remove local items from the target language, if any
@@ -305,7 +302,7 @@ mod tests {
             .map(|q| (q.to_string(), ItemInfo::default()))
             .into();
         let results = vec![Ok(vec!["Q1".to_string()]), Ok(vec!["Q2".to_string()])];
-        CrossCats::remove_local_page_already_in_category(Some(1), results, &mut item_info);
+        CrossCats::remove_local_page_already_in_category(Some(1), &results, &mut item_info);
         assert!(!item_info["Q1"].already_in_category);
         assert!(item_info["Q2"].already_in_category);
     }

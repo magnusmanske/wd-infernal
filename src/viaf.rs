@@ -76,13 +76,10 @@ pub async fn search_viaf_for_local_names(query: &str) -> Result<Vec<Record>> {
         _ => Vec::new(),
     };
 
-    let mut ns = 1;
-    let mut ret: Vec<Record> = Vec::new();
-    for record in &records {
-        ns += 1;
-        match extract_local_name(ns, record) {
-            Some(new_record) => ret.push(new_record),
-            None => continue,
+    let mut ret = Vec::new();
+    for (index, record) in records.iter().enumerate() {
+        if let Some(new_record) = extract_local_name(index + 2, record) {
+            ret.push(new_record);
         }
     }
 
@@ -101,10 +98,11 @@ fn extract_local_name(ns: usize, record: &Value) -> Option<Record> {
         .split('/')
         .next_back()?
         .to_string();
-    let main_headings = &cluster[nss(ns, "mainHeadings")][nss(ns, "data")];
-    let main_headings = match main_headings {
-        Value::Object(_) => vec![main_headings.to_owned()],
-        Value::Array(headings) => headings.to_owned(),
+    let data = &cluster[nss(ns, "mainHeadings")][nss(ns, "data")];
+    let label = data[nss(ns, "text")].as_str()?.to_string();
+    let main_headings: Vec<&Value> = match data {
+        Value::Object(_) => vec![data],
+        Value::Array(headings) => headings.iter().collect(),
         _ => vec![],
     };
     let mut ids = vec![RecordId {
@@ -114,12 +112,9 @@ fn extract_local_name(ns: usize, record: &Value) -> Option<Record> {
     }];
     ids.extend(
         main_headings
-            .iter()
-            .filter_map(|h| RecordId::from_value(ns, h)),
+            .into_iter()
+            .filter_map(|heading| RecordId::from_value(ns, heading)),
     );
-    let label = cluster[nss(ns, "mainHeadings")][nss(ns, "data")][nss(ns, "text")]
-        .as_str()?
-        .to_string();
     let new_record = Record {
         id,
         label,

@@ -35,9 +35,8 @@ impl Location {
 	      }}"#
         );
         let json = Wikidata::sparql_json(&sparql).await?;
-        let bindings = match json["results"]["bindings"].as_array() {
-            Some(b) => b,
-            None => return Ok(vec![]),
+        let Some(bindings) = json["results"]["bindings"].as_array() else {
+            return Ok(vec![]);
         };
         let mut no_years = None;
         let mut both_years = None;

@@ -437,31 +437,27 @@ impl Server {
     fn router() -> Router {
         let rate_limit = RateLimiter::new(RATE_LIMIT_MAX_REQUESTS, RATE_LIMIT_WINDOW);
 
-        let rate_limited_cached = Router::new()
-            .route("/referee/{item}", get(referee))
-            .route("/isbn/item/{item}", get(isbn_item))
-            .route("/isbn/isbn/{isbn}", get(isbn_isbn))
-            .route("/viaf_search/{query}", get(viaf_search))
-            .layer(SetResponseHeaderLayer::overriding(
-                CACHE_CONTROL,
-                HeaderValue::from_static("public, max-age=300"),
-            ))
-            .layer(middleware::from_fn_with_state(
-                rate_limit,
-                rate_limit_middleware,
-            ));
+        let rate_limited_cached = Self::cached(
+            Router::new()
+                .route("/referee/{item}", get(referee))
+                .route("/isbn/item/{item}", get(isbn_item))
+                .route("/isbn/isbn/{isbn}", get(isbn_isbn))
+                .route("/viaf_search/{query}", get(viaf_search)),
+        )
+        .layer(middleware::from_fn_with_state(
+            rate_limit,
+            rate_limit_middleware,
+        ));
 
-        let cached = Router::new()
-            .route("/initial_search/{query}", get(initial_search))
-            .route("/name_gender/{name}", get(name_gender))
-            .route(
-                "/cross_categories/{category_item}/{language}/{depth}",
-                get(cross_cats),
-            )
-            .layer(SetResponseHeaderLayer::overriding(
-                CACHE_CONTROL,
-                HeaderValue::from_static("public, max-age=300"),
-            ));
+        let cached = Self::cached(
+            Router::new()
+                .route("/initial_search/{query}", get(initial_search))
+                .route("/name_gender/{name}", get(name_gender))
+                .route(
+                    "/cross_categories/{category_item}/{language}/{depth}",
+                    get(cross_cats),
+                ),
+        );
 
         let routes = Router::new()
             .merge(SwaggerUi::new("/swagger-ui").url("/openapi.json", ApiDoc::openapi()))
@@ -478,6 +474,13 @@ impl Server {
             .merge(rate_limited_cached)
             .merge(cached);
         Self::add_middleware(routes)
+    }
+
+    fn cached(routes: Router) -> Router {
+        routes.layer(SetResponseHeaderLayer::overriding(
+            CACHE_CONTROL,
+            HeaderValue::from_static("public, max-age=300"),
+        ))
     }
 
     /// Wraps `routes` in the middleware every request passes through.
