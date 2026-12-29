@@ -408,7 +408,7 @@ impl Referee {
         let status = response.status();
 
         if !status.is_success() {
-            return Ok(String::new());
+            return Err(anyhow!("HTTP status {status}"));
         }
 
         let content_type = response
@@ -419,6 +419,7 @@ impl Referee {
             .to_string();
 
         if !Self::is_textual(&content_type) {
+            // Not a page whose text can be searched.
             return Ok(String::new());
         }
 
@@ -465,8 +466,16 @@ impl Referee {
         encoding.decode(body).0.into_owned()
     }
 
+    /// Fetches `url`. One unusable candidate URL must not fail the whole
+    /// referee run, so a failure is logged and yields empty text.
     async fn get_contents_from_url(&self, url: &str) -> String {
-        self.load_contents_from_url(url).await.unwrap_or_default()
+        match self.load_contents_from_url(url).await {
+            Ok(contents) => contents,
+            Err(e) => {
+                tracing::debug!(%url, error = ?e, "referee: skipping URL");
+                String::new()
+            }
+        }
     }
 
     async fn get_statements_needing_references(
