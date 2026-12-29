@@ -28,6 +28,15 @@ const Q_FAMILY_NAME: &str = "Q101352";
 const Q_MALE_GENDER: &str = "Q6581097";
 const Q_FEMALE_GENDER: &str = "Q6581072";
 
+/// Each name class and its [`NameHit::classes`] bit.
+const NAME_CLASSES: [(u8, &str); 5] = [
+    (MALE, Q_MALE_NAME),
+    (FEMALE, Q_FEMALE_NAME),
+    (UNISEX, Q_UNISEX_NAME),
+    (GIVEN, Q_GIVEN_NAME),
+    (FAMILY, Q_FAMILY_NAME),
+];
+
 /// A single Wikidata name item matched for a name token.
 #[derive(Clone, Debug)]
 struct NameHit {
@@ -41,14 +50,10 @@ struct NameHit {
 
 /// Maps the gender/family-name class Q-id to its [`NameHit::classes`] bit.
 fn class_bit(qid: &str) -> u8 {
-    match qid {
-        Q_MALE_NAME => MALE,
-        Q_FEMALE_NAME => FEMALE,
-        Q_UNISEX_NAME => UNISEX,
-        Q_GIVEN_NAME => GIVEN,
-        Q_FAMILY_NAME => FAMILY,
-        _ => 0,
-    }
+    NAME_CLASSES
+        .iter()
+        .find(|(_, class)| *class == qid)
+        .map_or(0, |(bit, _)| *bit)
 }
 
 /// Internal result type from `db_lookup` / `api_lookup` — a `HashMap` is
@@ -489,14 +494,7 @@ impl Person {
 
     /// The name items for one token, or `None` if a request failed.
     async fn api_lookup_token(token: &str) -> Option<Vec<NameHit>> {
-        let classes = [
-            (MALE, Q_MALE_NAME),
-            (FEMALE, Q_FEMALE_NAME),
-            (UNISEX, Q_UNISEX_NAME),
-            (GIVEN, Q_GIVEN_NAME),
-            (FAMILY, Q_FAMILY_NAME),
-        ];
-        let futures = classes.iter().map(|(bit, class)| async move {
+        let futures = NAME_CLASSES.iter().map(|(bit, class)| async move {
             Wikidata::search_names_by_class(token, class)
                 .await
                 .ok()
@@ -656,12 +654,10 @@ impl Person {
     /// resolved, prefer the item of that gender; otherwise only record a name
     /// when it is unambiguous (a single candidate item).
     fn choose_given_name<'a>(pool: &[&'a NameHit], resolved: Option<&str>) -> Option<&'a NameHit> {
-        let gender_bit = if resolved == Some(Q_MALE_GENDER) {
-            MALE
-        } else if resolved == Some(Q_FEMALE_GENDER) {
-            FEMALE
-        } else {
-            0
+        let gender_bit = match resolved {
+            Some(Q_MALE_GENDER) => MALE,
+            Some(Q_FEMALE_GENDER) => FEMALE,
+            _ => 0,
         };
         let preferred = if gender_bit == 0 {
             None
@@ -677,14 +673,9 @@ impl Person {
         // Fall through: the resolved gender has no matching item for this
         // token (e.g. a middle name of the other gender); still record it
         // when there is a single unambiguous candidate.
-        let mut qids: Vec<&str> = pool.iter().map(|hit| hit.qid.as_str()).collect();
-        qids.sort_unstable();
-        qids.dedup();
-        if let [qid] = qids.as_slice() {
-            pool.iter().copied().find(|hit| hit.qid == *qid)
-        } else {
-            None
-        }
+        let mut qids = pool.iter().map(|hit| hit.qid.as_str());
+        let qid = qids.next()?;
+        qids.all(|other| other == qid).then_some(pool[0])
     }
 
     fn gender_statement(gender: &str) -> Statement {
