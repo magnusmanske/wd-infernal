@@ -46,16 +46,13 @@ impl Wikidata {
         Statement::new_normal(snak, vec![], vec![reference])
     }
 
-    /// The Wikidata Query Service. WDQS v1 (Blazegraph) for now: v2
-    /// (`SparqlEndpoint::wikidata_main`) refuses user agents it has not
-    /// allow-listed until its public launch. Queries are plain SPARQL, except
-    /// where `Location::p131` has to try one form per engine.
+    /// The Wikidata Query Service, running `QLever` (WDQS v2).
     pub fn sparql_client() -> Result<&'static SparqlClient, StatusCode> {
         static CLIENT: OnceLock<SparqlClient> = OnceLock::new();
         if let Some(client) = CLIENT.get() {
             return Ok(client);
         }
-        let client = SparqlClient::new(SparqlEndpoint::wdqs(), USER_AGENT)
+        let client = SparqlClient::new(SparqlEndpoint::wikidata_main(), USER_AGENT)
             .map_err(|e| Self::sparql_failure(&e))?
             .with_retries(SPARQL_RETRIES);
         Ok(CLIENT.get_or_init(|| client))
@@ -107,7 +104,8 @@ impl Wikidata {
                 tracing::warn!(%e, "cannot build the fallback HTTP client");
                 StatusCode::INTERNAL_SERVER_ERROR
             })?;
-        Ok(CLIENT.get_or_init(|| SparqlClient::with_client(SparqlEndpoint::wdqs(), client)))
+        Ok(CLIENT
+            .get_or_init(|| SparqlClient::with_client(SparqlEndpoint::wikidata_main(), client)))
     }
 
     /// Logs a Wikidata API failure; the caller's request fails with a 500.
@@ -181,6 +179,19 @@ impl Wikidata {
 mod tests {
     use super::*;
     use wikimisc::wikibase::{EntityType, EntityValue};
+
+    #[test]
+    fn test_query_service_uses_qlever() {
+        let expected = wikimisc::sparql_endpoint::WIKIDATA_MAIN_URL;
+        assert_eq!(
+            Wikidata::sparql_client().unwrap().endpoint().url(),
+            expected
+        );
+        assert_eq!(
+            Wikidata::fallback_sparql_client().unwrap().endpoint().url(),
+            expected
+        );
+    }
 
     /// Untrusted item IDs are parsed into an `ItemId` before they go into a
     /// SPARQL query or a URL path; only the canonical form gets through.
