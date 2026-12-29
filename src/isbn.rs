@@ -59,12 +59,18 @@ impl ISBN2wiki {
         Some(ret)
     }
 
-    pub async fn new_from_item(item_id: &str) -> Option<Self> {
-        let item: ItemId = item_id.parse().ok()?;
+    pub async fn new_from_item(item_id: &str) -> Result<Option<Self>> {
+        let item: ItemId = item_id
+            .parse()
+            .map_err(|_| anyhow!("invalid item ID: {item_id}"))?;
         let entity_id = EntityId::item(item.to_string());
-        let api = RestApi::wikidata().ok()?;
-        let statements = Statements::get(&entity_id, &api).await.ok()?;
-        let isbn = Self::extract_isbn(&statements)?;
+        let api = RestApi::wikidata().map_err(|e| anyhow!("cannot create REST API client: {e}"))?;
+        let statements = Statements::get(&entity_id, &api)
+            .await
+            .map_err(|e| anyhow!("cannot load statements for {item_id}: {e}"))?;
+        let Some(isbn) = Self::extract_isbn(&statements) else {
+            return Ok(None);
+        };
 
         let mut ret = Self {
             existing: statements,
@@ -72,7 +78,7 @@ impl ISBN2wiki {
         };
         ret.add_isbn_values_as_statements();
 
-        Some(ret)
+        Ok(Some(ret))
     }
 
     fn with_isbn(isbn: Isbn) -> Self {
@@ -387,7 +393,7 @@ mod tests {
     #[tokio::test]
     async fn test_new_from_item_rejects_bad_item() {
         for item in ["Q1/../../x", "P957", ""] {
-            assert!(ISBN2wiki::new_from_item(item).await.is_none(), "{item}");
+            assert!(ISBN2wiki::new_from_item(item).await.is_err(), "{item}");
         }
     }
 

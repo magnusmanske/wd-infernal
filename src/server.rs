@@ -181,8 +181,8 @@ async fn initial_search(
 ) -> Result<impl IntoResponse, StatusCode> {
     tracing::info!("initial_search: {query}");
     let ret = InitialSearch::run(&query).await.map_err(|e| {
-        tracing::warn!("initial_search failed: {e}");
-        StatusCode::BAD_REQUEST
+        tracing::error!("initial_search failed: {e}");
+        StatusCode::INTERNAL_SERVER_ERROR
     })?;
     match params.format.as_deref() {
         Some("html") => Ok(Html(search_results_page(&query, &ret)).into_response()),
@@ -235,8 +235,8 @@ async fn change_wiki(
         .collect();
     let cw = crate::change_wiki::ChangeWiki::new(&from, full_titles);
     let results = cw.convert(&to).await.map_err(|e| {
-        tracing::warn!("change_wiki conversion failed: {e}");
-        StatusCode::NOT_FOUND
+        tracing::error!("change_wiki conversion failed: {e}");
+        StatusCode::INTERNAL_SERVER_ERROR
     })?;
     let results = json!(results);
     Ok(Json(results))
@@ -274,11 +274,11 @@ async fn isbn_isbn(Path(isbn): Path<String>) -> Result<impl IntoResponse, Status
     })?;
     isbn2wiki.retrieve().await.map_err(|e| {
         tracing::warn!("isbn_isbn retrieve failed for {isbn}: {e}");
-        StatusCode::NOT_FOUND
+        StatusCode::BAD_GATEWAY
     })?;
     let ret = isbn2wiki.generate_item().map_err(|e| {
-        tracing::warn!("isbn_isbn generate_item failed for {isbn}: {e}");
-        StatusCode::NOT_FOUND
+        tracing::error!("isbn_isbn generate_item failed for {isbn}: {e}");
+        StatusCode::INTERNAL_SERVER_ERROR
     })?;
     let ret = json!({"item": ret, "existing_items": isbn2wiki.existing_items()});
     Ok(Json(ret))
@@ -296,7 +296,7 @@ async fn isbn_item(Path(item): Path<String>) -> Result<impl IntoResponse, Status
         tracing::warn!("isbn_item: invalid item {item}");
         return Err(StatusCode::NOT_FOUND);
     }
-    let Some(isbn2wiki) = isbn_data_for_item(&item).await else {
+    let Some(isbn2wiki) = isbn_data_for_item(&item).await? else {
         return Ok(Json(vec![])); // Nothing to patch
     };
     let patch = isbn2wiki.generate_patch(&item).map_err(|e| {
@@ -306,18 +306,22 @@ async fn isbn_item(Path(item): Path<String>) -> Result<impl IntoResponse, Status
     Ok(Json(patch.patch().to_owned()))
 }
 
-/// The item's ISBN data from all sources; `None` if the item has no ISBN, or
-/// upstream has no data.
-async fn isbn_data_for_item(item: &str) -> Option<ISBN2wiki> {
-    let Some(mut isbn2wiki) = ISBN2wiki::new_from_item(item).await else {
+/// The item's ISBN data from all sources; `Ok(None)` if the item has no ISBN,
+/// or an error if loading the item or querying sources failed.
+async fn isbn_data_for_item(item: &str) -> Result<Option<ISBN2wiki>, StatusCode> {
+    let Some(mut isbn2wiki) = ISBN2wiki::new_from_item(item).await.map_err(|e| {
+        tracing::warn!("isbn_item: cannot load item {item}: {e}");
+        StatusCode::BAD_GATEWAY
+    })?
+    else {
         tracing::info!("isbn_item: no ISBN loaded from {item}");
-        return None;
+        return Ok(None);
     };
-    if let Err(e) = isbn2wiki.retrieve().await {
-        tracing::info!("isbn_item retrieve failed for {item}: {e}");
-        return None;
-    }
-    Some(isbn2wiki)
+    isbn2wiki.retrieve().await.map_err(|e| {
+        tracing::warn!("isbn_item retrieve failed for {item}: {e}");
+        StatusCode::BAD_GATEWAY
+    })?;
+    Ok(Some(isbn2wiki))
 }
 
 /// Search VIAF for names and return matching Wikidata items
@@ -326,15 +330,15 @@ async fn isbn_data_for_item(item: &str) -> Option<ISBN2wiki> {
     path = "/viaf_search/{query}",
     responses((status = 200, description = "VIAF search results"))
 )]
-async fn viaf_search(Path(query): Path<String>) -> impl IntoResponse {
+async fn viaf_search(Path(query): Path<String>) -> Result<impl IntoResponse, StatusCode> {
     tracing::info!("viaf_search: {query}");
     let results = crate::viaf::search_viaf_for_local_names(&query)
         .await
-        .unwrap_or_else(|e| {
+        .map_err(|e| {
             tracing::warn!("viaf_search failed for {query}: {e}");
-            vec![]
-        });
-    Json(results)
+            StatusCode::BAD_GATEWAY
+        })?;
+    Ok(Json(results))
 }
 
 /// Find potential references for a Wikidata item
@@ -356,10 +360,10 @@ async fn referee(Path(item): Path<String>) -> Result<impl IntoResponse, StatusCo
     let results = referee
         .get_potential_references(&item.to_string())
         .await
-        .unwrap_or_else(|e| {
+        .map_err(|e| {
             tracing::warn!("referee get_potential_references failed for {item}: {e}");
-            vec![]
-        });
+            StatusCode::BAD_GATEWAY
+        })?;
     Ok(Json(results))
 }
 
