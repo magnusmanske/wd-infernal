@@ -86,17 +86,16 @@ impl ISBN2wiki {
 
     fn extract_isbn(statements: &Statements) -> Option<Isbn> {
         ["P212", "P957"].into_iter().find_map(|property| {
-            statements
+            let (_, values) = statements
                 .statements()
                 .iter()
-                .filter(|(prop, _statements)| *prop == property)
-                .filter_map(|(_prop, statements)| statements.first())
-                .find_map(|statement| match statement.value() {
-                    StatementValue::Value(StatementValueContent::String(value)) => {
-                        Isbn::parse(value).ok()
-                    }
-                    _ => None,
-                })
+                .find(|(prop, _)| *prop == property)?;
+            match values.first()?.value() {
+                StatementValue::Value(StatementValueContent::String(value)) => {
+                    Isbn::parse(value).ok()
+                }
+                _ => None,
+            }
         })
     }
 
@@ -237,17 +236,26 @@ impl ISBN2wiki {
         }
     }
 
+    /// A statement for `property` with `datavalue` and `references`.
+    fn new_statement(
+        property: &str,
+        datavalue: &DataValue,
+        references: &HashSet<Reference>,
+    ) -> Statement {
+        let mut statement = Statement::default();
+        statement.set_property(PropertyType::property(property.to_owned()));
+        statement.set_value(datavalue.as_statement_value());
+        Self::add_new_references_to_statement(&mut statement, references);
+        statement
+    }
+
     /// Builds a new Wikidata item from the collected values.
     pub fn generate_item(&self) -> Result<Item> {
         let mut ret = Item::default();
 
         for (property, dv2refs) in &self.values {
             for (datavalue, references) in dv2refs {
-                let expected_value = datavalue.as_statement_value();
-                let mut statement = Statement::default();
-                statement.set_property(PropertyType::property(property.to_owned()));
-                statement.set_value(expected_value);
-                Self::add_new_references_to_statement(&mut statement, references);
+                let statement = Self::new_statement(property, datavalue, references);
                 ret.statements_mut()
                     .statements_mut()
                     .entry(property.to_owned())
@@ -307,10 +315,7 @@ impl ISBN2wiki {
                     // A less precise duplicate would only add noise
                     None if stated_more_precisely => {}
                     None => {
-                        let mut statement = Statement::default();
-                        statement.set_property(PropertyType::property(property.to_owned()));
-                        statement.set_value(datavalue.as_statement_value());
-                        Self::add_new_references_to_statement(&mut statement, references);
+                        let statement = Self::new_statement(property, datavalue, references);
                         drop(statements);
                         statements_new
                             .statements_mut()
@@ -366,6 +371,17 @@ mod tests {
             .iter()
             .map(|(property, values)| (property.clone(), values.keys().cloned().collect()))
             .collect()
+    }
+
+    fn statement_json(id: &str, property: &str, content: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({
+            "id": format!("Q1${id}"),
+            "property": {"id": property},
+            "value": {"type": "value", "content": content},
+            "rank": "normal",
+            "qualifiers": [],
+            "references": []
+        })
     }
 
     #[tokio::test]
@@ -437,18 +453,8 @@ mod tests {
 
     #[test]
     fn test_extract_isbn_reads_p212() {
-        let statement = |property: &str, value: &str| {
-            serde_json::json!({
-                "id": "Q1$1",
-                "property": {"id": property},
-                "value": {"type": "value", "content": value},
-                "rank": "normal",
-                "qualifiers": [],
-                "references": []
-            })
-        };
         let statements = Statements::from_json(&serde_json::json!({
-            "P212": [statement("P212", "978-2-267-02700-6")],
+            "P212": [statement_json("1", "P212", "978-2-267-02700-6".into())],
         }))
         .unwrap();
         let isbn = ISBN2wiki::extract_isbn(&statements).unwrap();
@@ -457,18 +463,8 @@ mod tests {
 
     #[test]
     fn test_extract_isbn_falls_back_to_p957() {
-        let statement = |property: &str, value: &str| {
-            serde_json::json!({
-                "id": "Q1$1",
-                "property": {"id": property},
-                "value": {"type": "value", "content": value},
-                "rank": "normal",
-                "qualifiers": [],
-                "references": []
-            })
-        };
         let statements = Statements::from_json(&serde_json::json!({
-            "P957": [statement("P957", "2-267-02700-3")],
+            "P957": [statement_json("1", "P957", "2-267-02700-3".into())],
         }))
         .unwrap();
         let isbn = ISBN2wiki::extract_isbn(&statements).unwrap();
@@ -691,21 +687,11 @@ mod tests {
 
     #[test]
     fn test_generate_patch_against_existing_statements() {
-        let statement = |id: &str, property: &str, content: serde_json::Value| {
-            serde_json::json!({
-                "id": format!("Q1${id}"),
-                "property": {"id": property},
-                "value": {"type": "value", "content": content},
-                "rank": "normal",
-                "qualifiers": [],
-                "references": []
-            })
-        };
         let existing = Statements::from_json(&serde_json::json!({
-            "P212": [statement("0", "P212", "978-84-226-4891-8".into())],
-            "P957": [statement("1", "P957", "84-226-4891-1".into())],
-            "P1104": [statement("2", "P1104", serde_json::json!({"amount": "+515", "unit": "1"}))],
-            "P577": [statement("3", "P577", serde_json::json!({
+            "P212": [statement_json("0", "P212", "978-84-226-4891-8".into())],
+            "P957": [statement_json("1", "P957", "84-226-4891-1".into())],
+            "P1104": [statement_json("2", "P1104", serde_json::json!({"amount": "+515", "unit": "1"}))],
+            "P577": [statement_json("3", "P577", serde_json::json!({
                 "time": "+2014-10-00T00:00:00Z",
                 "precision": 10,
                 "calendarmodel": GREGORIAN_CALENDAR
