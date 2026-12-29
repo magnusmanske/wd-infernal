@@ -210,8 +210,6 @@ impl Reference {
 mod tests {
     use super::*;
 
-    // ── DataValue::as_statement_value ─────────────────────────────────────────
-
     #[test]
     fn test_as_statement_value_string() {
         let sv = DataValue::String("hello".to_string()).as_statement_value();
@@ -302,8 +300,6 @@ mod tests {
         }
     }
 
-    // ── Reference constructors ────────────────────────────────────────────────
-
     #[test]
     fn test_reference_none_gives_no_group() {
         // A none() reference carries no data, so it cannot produce a reference group.
@@ -356,8 +352,6 @@ mod tests {
         );
     }
 
-    // ── Reference::is_equivalent ─────────────────────────────────────────────
-
     #[test]
     fn test_is_equivalent_round_trip() {
         // A reference built via prop() must be equivalent to the group it produces.
@@ -389,8 +383,6 @@ mod tests {
         );
     }
 
-    // ── DataValue: Hash + Eq consistency ─────────────────────────────────────
-
     #[test]
     fn test_data_value_equality() {
         assert_eq!(
@@ -407,8 +399,6 @@ mod tests {
             "String and Entity variants with same payload must be distinct"
         );
     }
-
-    // ── DataValue::date ───────────────────────────────────────────────────────
 
     #[test]
     fn test_date_uses_wikibase_format() {
@@ -433,8 +423,6 @@ mod tests {
         assert_eq!(DataValue::year("0"), None);
         assert_eq!(DataValue::year("x"), None);
     }
-
-    // ── compare ──────────────────────────────────────────────────────────────
 
     fn quantity(amount: &str, unit: &str) -> StatementValue {
         StatementValue::Value(StatementValueContent::Quantity {

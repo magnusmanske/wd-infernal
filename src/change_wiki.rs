@@ -154,8 +154,6 @@ mod tests {
         });
     }
 
-    // ── normalize_wiki ────────────────────────────────────────────────────────
-
     #[test]
     fn test_normalize_wiki_already_lowercase() {
         assert_eq!(ChangeWiki::normalize_wiki("enwiki"), "enwiki");
@@ -207,8 +205,6 @@ mod tests {
         // Uppercase letters, digits, and punctuation are all stripped/lowered
         assert_eq!(ChangeWiki::normalize_wiki("  En_Wiki2! "), "en_wiki");
     }
-
-    // ── convert: same-wiki short-circuit (no DB required) ────────────────────
 
     #[tokio::test]
     async fn test_convert_same_wiki_returns_identity_map() {

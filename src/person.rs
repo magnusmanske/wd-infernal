@@ -172,7 +172,7 @@ impl Person {
     pub async fn name_gender(name: &str) -> Result<Vec<Statement>, StatusCode> {
         let tokens: Vec<&str> = name.split_whitespace().collect();
         if tokens.is_empty() {
-            return Ok(vec![]); // No name, return empty set
+            return Ok(vec![]);
         }
         let (first_names, surname_words) = Self::split_name(&tokens);
         let surname_full = surname_words.join(" ");

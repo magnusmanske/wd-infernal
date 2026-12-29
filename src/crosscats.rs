@@ -45,7 +45,6 @@ impl CrossCats {
         let category_item = Self::get_category_item(category_item_id).await?;
         Self::validate_category_item(&category_item)?;
 
-        // Get the sites for the category
         let category_pages = category_item.sitelinks().sitelinks();
 
         // Get the items in the categories of the sites, via PetScan
@@ -255,7 +254,6 @@ impl CrossCats {
         results: &[Result<Vec<String>, StatusCode>],
         item_info: &mut BTreeMap<String, ItemInfo>,
     ) {
-        // Remove local items from the target language, if any
         let target_results = target_language_index
             .and_then(|index| results.get(index))
             .and_then(|result| result.as_ref().ok());

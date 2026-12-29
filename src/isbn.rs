@@ -391,8 +391,6 @@ mod tests {
         }
     }
 
-    // ── ISBN2wiki::new ────────────────────────────────────────────────────────
-
     #[test]
     fn test_new_valid_isbn13() {
         let isbn2wiki = ISBN2wiki::new("9782267027006").expect("valid ISBN-13");
@@ -449,8 +447,6 @@ mod tests {
         );
     }
 
-    // ── extract_isbn ──────────────────────────────────────────────────────────
-
     #[test]
     fn test_extract_isbn_reads_p212() {
         let statements = Statements::from_json(&serde_json::json!({
@@ -470,8 +466,6 @@ mod tests {
         let isbn = ISBN2wiki::extract_isbn(&statements).unwrap();
         assert_eq!(isbn.isbn13_digits(), "9782267027006");
     }
-
-    // ── source_id / add_book ──────────────────────────────────────────────────
 
     #[test]
     fn test_source_id_maps_enabled_sources() {
@@ -573,8 +567,6 @@ mod tests {
         assert!(values.contains_key("P2093"));
     }
 
-    // ── existing_items ────────────────────────────────────────────────────────
-
     #[test]
     fn test_add_existing_item_validates() {
         let mut isbn2wiki = ISBN2wiki::new("9782267027006").unwrap();
@@ -582,8 +574,6 @@ mod tests {
         isbn2wiki.add_existing_item("not an item");
         assert_eq!(isbn2wiki.existing_items(), ["Q1234"]);
     }
-
-    // ── add_reference ─────────────────────────────────────────────────────────
 
     #[test]
     fn test_add_reference_inserts_entry() {
@@ -629,8 +619,6 @@ mod tests {
         );
     }
 
-    // ── generate_item ─────────────────────────────────────────────────────────
-
     #[test]
     fn test_generate_item_contains_isbn_property() {
         let isbn2wiki = ISBN2wiki::new("9782267027006").unwrap();
@@ -662,8 +650,6 @@ mod tests {
             "P212 value should be a hyphenated ISBN-13 string"
         );
     }
-
-    // ── generate_patch ───────────────────────────────────────────────────────
 
     #[test]
     fn test_generate_patch_produces_valid_patch() {

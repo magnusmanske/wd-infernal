@@ -99,8 +99,6 @@ async fn rate_limit_middleware(
     next.run(req).await
 }
 
-// ── Module-level helper ──────────────────────────────────────────────────────
-
 fn items2table(items: &[String]) -> String {
     let rows = items
         .iter()
@@ -145,8 +143,6 @@ fn search_results_page(query: &str, items: &[String]) -> String {
     let html = format!("<h1>Results</h1>{form}{body}");
     include_str!("../static/result.html").replace("%%RESULT%%", &html)
 }
-
-// ── Route handlers ───────────────────────────────────────────────────────────
 
 /// Liveness check, used by Kubernetes to restart a hung server.
 ///
@@ -398,8 +394,6 @@ async fn country_year_property(
     Ok(Json(statements))
 }
 
-// ── Server (startup only) ────────────────────────────────────────────────────
-
 impl Server {
     #![allow(clippy::print_stdout)]
     // False positive: the reported complexity comes from `.await`/`?` desugaring,
@@ -509,8 +503,6 @@ impl Server {
     }
 }
 
-// ── OpenAPI documentation ────────────────────────────────────────────────────
-
 #[derive(OpenApi)]
 #[openapi(
     paths(
@@ -538,8 +530,6 @@ struct ApiDoc;
 mod tests {
     use super::*;
     use std::sync::atomic::Ordering;
-
-    // ── CORS ──────────────────────────────────────────────────────────────────
 
     /// The `Access-Control-Allow-Origin` the router answers a preflight
     /// request from `origin` with, if any.
@@ -602,8 +592,6 @@ mod tests {
         }
     }
 
-    // ── array endpoints ───────────────────────────────────────────────────────
-
     // Upstream failures give an empty array, but malformed input stays a 404.
     // These return before any network access.
     fn status<T>(result: Result<T, StatusCode>) -> StatusCode {
@@ -624,16 +612,12 @@ mod tests {
         }
     }
 
-    // ── router ────────────────────────────────────────────────────────────────
-
     #[test]
     fn test_router_builds() {
         // axum validates route paths when they are added, panicking on invalid
         // or conflicting ones (e.g. pre-0.8 `/:param` syntax).
         let _ = Server::router();
     }
-
-    // ── items2table ───────────────────────────────────────────────────────────
 
     #[test]
     fn test_items2table_empty_slice() {
@@ -732,8 +716,6 @@ mod tests {
         );
     }
 
-    // ── add_middleware ────────────────────────────────────────────────────────
-
     #[tokio::test]
     async fn test_panicking_handler_returns_500_and_is_counted() {
         async fn boom() -> &'static str {
@@ -753,8 +735,6 @@ mod tests {
         assert!(crate::metrics::ERROR_RESPONSES.load(Ordering::Relaxed) >= errors_before + 2);
     }
 
-    // ── get_server_address ────────────────────────────────────────────────────
-
     #[test]
     fn test_get_server_address_matches_env_or_default() {
         let expected_ip: std::net::IpAddr = std::env::var("WD_INFERNAL_ADDRESS")
@@ -771,8 +751,6 @@ mod tests {
             "all interfaces and port 8000, unless WD_INFERNAL_ADDRESS/WD_INFERNAL_PORT say otherwise"
         );
     }
-
-    // ── search_results_page ───────────────────────────────────────────────────
 
     #[test]
     fn test_search_results_page_escapes_query() {

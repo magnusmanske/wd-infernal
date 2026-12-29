@@ -380,7 +380,6 @@ impl Referee {
             return Err(anyhow!("URL matches blocklist pattern"));
         }
 
-        // Only allow https:// URLs
         let parsed = url::Url::parse(url).map_err(|e| anyhow!("Invalid URL: {e}"))?;
         if parsed.scheme() != "https" {
             return Err(anyhow!("Only https:// URLs are allowed"));
@@ -470,7 +469,6 @@ impl Referee {
         self.load_contents_from_url(url).await.unwrap_or_default()
     }
 
-    // Statements methods
     async fn get_statements_needing_references(
         &self,
         entity: &str,
@@ -1062,15 +1060,7 @@ impl Referee {
                     }
                 }
             }
-            DataValueType::GlobeCoordinate => {
-                // Ignore
-            }
-            DataValueType::Quantity => {
-                // Ignore
-            }
-            _ => {
-                // Unknown type
-            }
+            _ => {}
         }
 
         ret
@@ -1717,8 +1707,6 @@ mod tests {
         ));
     }
 
-    // ── Page fetching ─────────────────────────────────────────────────────────
-
     #[test]
     fn test_is_textual() {
         for ct in [
@@ -1778,8 +1766,6 @@ mod tests {
             .unwrap();
         assert_eq!(body, b"0123");
     }
-
-    // ── SearchPattern ─────────────────────────────────────────────────────────
 
     /// The original single-regex search over the whole text.
     fn full_text_match(pattern: &str, text: &str) -> Option<TextPart> {

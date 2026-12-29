@@ -63,7 +63,6 @@ pub async fn search_viaf_for_local_names(query: &str) -> Result<Vec<Record>> {
         .await
         .context("Failed to send request to VIAF")?;
 
-    // Check if the request was successful
     if !response.status().is_success() {
         anyhow::bail!("VIAF returned error status: {}", response.status());
     }
@@ -134,16 +133,12 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    // ── nss ───────────────────────────────────────────────────────────────────
-
     #[test]
     fn test_nss_formats_correctly() {
         assert_eq!(nss(1, "foo"), "ns1:foo");
         assert_eq!(nss(2, "VIAFCluster"), "ns2:VIAFCluster");
         assert_eq!(nss(10, "text"), "ns10:text");
     }
-
-    // ── helpers ───────────────────────────────────────────────────────────────
 
     /// Build a minimal well-formed VIAF record JSON value using namespace 2.
     fn viaf_record(viaf_id: &str, label: &str, born: Option<&str>, died: Option<&str>) -> Value {
@@ -167,8 +162,6 @@ mod tests {
         }
         json!({ "recordData": { "ns2:VIAFCluster": cluster } })
     }
-
-    // ── extract_local_name ────────────────────────────────────────────────────
 
     #[test]
     fn test_extract_local_name_full_record() {
@@ -261,8 +254,6 @@ mod tests {
         });
         assert!(extract_local_name(2, &record).is_none());
     }
-
-    // ── RecordId::from_value ──────────────────────────────────────────────────
 
     #[test]
     fn test_record_id_from_value_pipe_split() {
