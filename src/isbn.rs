@@ -3,7 +3,7 @@ use anyhow::{Result, anyhow};
 use bookmeta::{Book, BookSources, Isbn, Source};
 use reqwest::Client;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 use std::time::Duration;
 use wikibase_rest_api::prelude::*;
 use wikimisc::entity_id::ItemId;
@@ -44,17 +44,17 @@ static BOOK_SOURCES: LazyLock<BookSources> = LazyLock::new(|| {
 #[derive(Debug)]
 pub struct ISBN2wiki {
     isbn: Isbn,
-    pub values: Mutex<BTreeMap<String, BTreeMap<DataValue, HashSet<Reference>>>>,
+    values: BTreeMap<String, BTreeMap<DataValue, HashSet<Reference>>>,
     /// The item's current statements, when created from an item; patches are
     /// generated against these, so existing values get references, not duplicates.
     existing: Statements,
     /// Wikidata items that sources say already represent this edition.
-    existing_items: Mutex<BTreeSet<String>>,
+    existing_items: BTreeSet<String>,
 }
 
 impl ISBN2wiki {
     pub fn new(isbn: &str) -> Option<Self> {
-        let ret = Self::with_isbn(Isbn::parse(isbn).ok()?);
+        let mut ret = Self::with_isbn(Isbn::parse(isbn).ok()?);
         ret.add_isbn_values_as_statements();
         Some(ret)
     }
@@ -66,7 +66,7 @@ impl ISBN2wiki {
         let statements = Statements::get(&entity_id, &api).await.ok()?;
         let isbn = Self::extract_isbn(&statements)?;
 
-        let ret = Self {
+        let mut ret = Self {
             existing: statements,
             ..Self::with_isbn(isbn)
         };
@@ -78,9 +78,9 @@ impl ISBN2wiki {
     fn with_isbn(isbn: Isbn) -> Self {
         Self {
             isbn,
-            values: Mutex::default(),
+            values: BTreeMap::new(),
             existing: Statements::default(),
-            existing_items: Mutex::default(),
+            existing_items: BTreeSet::new(),
         }
     }
 
@@ -103,7 +103,7 @@ impl ISBN2wiki {
     /// Queries all sources. Succeeds if at least one of them returned data, so
     /// that one source lacking the book (or being down) does not discard the
     /// others' data.
-    pub async fn retrieve(&self) -> Result<()> {
+    pub async fn retrieve(&mut self) -> Result<()> {
         let lookup = BOOK_SOURCES.lookup(&self.isbn).await;
         for failure in &lookup.failures {
             tracing::info!(
@@ -135,7 +135,7 @@ impl ISBN2wiki {
         }
     }
 
-    fn add_book(&self, book: &Book) {
+    fn add_book(&mut self, book: &Book) {
         let Some((id_property, id)) = Self::source_id(book) else {
             return;
         };
@@ -201,37 +201,20 @@ impl ISBN2wiki {
         }
     }
 
-    fn add_existing_item(&self, item_id: &str) {
+    fn add_existing_item(&mut self, item_id: &str) {
         if item_id.parse::<ItemId>().is_ok() {
-            let mut items = self
-                .existing_items
-                .lock()
-                .expect("existing_items lock poisoned");
-            items.insert(item_id.to_string());
+            self.existing_items.insert(item_id.to_string());
         }
     }
 
     /// The Wikidata items that sources say already represent this edition.
-    ///
-    /// # Panics
-    ///
-    /// If the internal mutex was poisoned by a panicking writer.
     pub fn existing_items(&self) -> Vec<String> {
-        let items = self
-            .existing_items
-            .lock()
-            .expect("existing_items lock poisoned");
-        items.iter().cloned().collect()
+        self.existing_items.iter().cloned().collect()
     }
 
     /// Records a value for `property` with `reference` (deduplicated).
-    ///
-    /// # Panics
-    ///
-    /// If the internal mutex was poisoned by a panicking writer.
-    pub fn add_reference(&self, property: &str, value: DataValue, reference: Reference) {
-        let mut values = self.values.lock().expect("ISBN values lock poisoned");
-        values
+    fn add_reference(&mut self, property: &str, value: DataValue, reference: Reference) {
+        self.values
             .entry(property.to_string())
             .or_default()
             .entry(value)
@@ -239,7 +222,7 @@ impl ISBN2wiki {
             .insert(reference);
     }
 
-    fn add_isbn_values_as_statements(&self) {
+    fn add_isbn_values_as_statements(&mut self) {
         self.add_reference(
             "P212",
             DataValue::String(self.isbn.isbn13_hyphenated()),
@@ -255,15 +238,10 @@ impl ISBN2wiki {
     }
 
     /// Builds a new Wikidata item from the collected values.
-    ///
-    /// # Panics
-    ///
-    /// If the internal mutex was poisoned by a panicking writer.
     pub fn generate_item(&self) -> Result<Item> {
         let mut ret = Item::default();
-        let values = self.values.lock().expect("ISBN values lock poisoned");
 
-        for (property, dv2refs) in values.iter() {
+        for (property, dv2refs) in &self.values {
             for (datavalue, references) in dv2refs {
                 let expected_value = datavalue.as_statement_value();
                 let mut statement = Statement::default();
@@ -284,16 +262,11 @@ impl ISBN2wiki {
 
     /// Builds the patch for `item_id`, adding references to existing
     /// statements and new statements for missing values.
-    ///
-    /// # Panics
-    ///
-    /// If the internal mutex was poisoned by a panicking writer.
     pub fn generate_patch(&self, item_id: &str) -> Result<impl Patch> {
         EntityId::new(item_id)?; // Validates the ID
         let mut statements_new = self.existing.clone();
-        let values = self.values.lock().expect("ISBN values lock poisoned");
 
-        for (property, dv2refs) in values.iter() {
+        for (property, dv2refs) in &self.values {
             for (datavalue, references) in dv2refs {
                 let mut statements: Vec<&mut Statement> = vec![];
                 let mut stated_more_precisely = false;
@@ -390,8 +363,6 @@ mod tests {
     fn values(isbn2wiki: &ISBN2wiki) -> BTreeMap<String, Vec<DataValue>> {
         isbn2wiki
             .values
-            .lock()
-            .unwrap()
             .iter()
             .map(|(property, values)| (property.clone(), values.keys().cloned().collect()))
             .collect()
@@ -525,7 +496,7 @@ mod tests {
 
     #[test]
     fn test_add_book_maps_metadata() {
-        let isbn2wiki = ISBN2wiki::new("9782267027006").unwrap();
+        let mut isbn2wiki = ISBN2wiki::new("9782267027006").unwrap();
         let mut google = book(Source::GoogleBooks);
         google.ids.google_books = Some("abc".to_string());
         isbn2wiki.add_book(&google);
@@ -563,12 +534,12 @@ mod tests {
 
     #[test]
     fn test_add_book_references_metadata_by_source_id() {
-        let isbn2wiki = ISBN2wiki::new("9782267027006").unwrap();
+        let mut isbn2wiki = ISBN2wiki::new("9782267027006").unwrap();
         let mut google = book(Source::GoogleBooks);
         google.ids.google_books = Some("abc".to_string());
         isbn2wiki.add_book(&google);
 
-        let values = isbn2wiki.values.lock().unwrap();
+        let values = &isbn2wiki.values;
         let title = DataValue::Monolingual {
             label: "A title".to_string(),
             language: "en".to_string(),
@@ -581,7 +552,7 @@ mod tests {
 
     #[test]
     fn test_add_book_ignores_sources_without_id_mapping() {
-        let isbn2wiki = ISBN2wiki::new("9782267027006").unwrap();
+        let mut isbn2wiki = ISBN2wiki::new("9782267027006").unwrap();
         let mut dnb = book(Source::Dnb);
         dnb.ids.dnb = Some("123".to_string());
         isbn2wiki.add_book(&dnb);
@@ -594,7 +565,7 @@ mod tests {
 
     #[test]
     fn test_add_book_needs_a_language_for_titles() {
-        let isbn2wiki = ISBN2wiki::new("9782267027006").unwrap();
+        let mut isbn2wiki = ISBN2wiki::new("9782267027006").unwrap();
         let mut google = book(Source::GoogleBooks);
         google.ids.google_books = Some("abc".to_string());
         google.language = None;
@@ -610,7 +581,7 @@ mod tests {
 
     #[test]
     fn test_add_existing_item_validates() {
-        let isbn2wiki = ISBN2wiki::new("9782267027006").unwrap();
+        let mut isbn2wiki = ISBN2wiki::new("9782267027006").unwrap();
         isbn2wiki.add_existing_item("Q1234");
         isbn2wiki.add_existing_item("not an item");
         assert_eq!(isbn2wiki.existing_items(), ["Q1234"]);
@@ -620,13 +591,13 @@ mod tests {
 
     #[test]
     fn test_add_reference_inserts_entry() {
-        let isbn2wiki = ISBN2wiki::new("9782267027006").unwrap();
+        let mut isbn2wiki = ISBN2wiki::new("9782267027006").unwrap();
         isbn2wiki.add_reference(
             "P675",
             DataValue::String("TestID".to_string()),
             Reference::none(),
         );
-        let values = isbn2wiki.values.lock().unwrap();
+        let values = &isbn2wiki.values;
         assert!(
             values.contains_key("P675"),
             "P675 entry should be present after add_reference"
@@ -635,12 +606,12 @@ mod tests {
 
     #[test]
     fn test_add_reference_deduplicates_same_reference() {
-        let isbn2wiki = ISBN2wiki::new("9782267027006").unwrap();
+        let mut isbn2wiki = ISBN2wiki::new("9782267027006").unwrap();
         let dv = DataValue::String("SameID".to_string());
         let r = Reference::prop("P675", "SameID");
         isbn2wiki.add_reference("P675", dv.clone(), r.clone());
         isbn2wiki.add_reference("P675", dv.clone(), r.clone());
-        let values = isbn2wiki.values.lock().unwrap();
+        let values = &isbn2wiki.values;
         let refs = values["P675"][&dv].len();
         assert_eq!(
             refs, 1,
@@ -650,11 +621,11 @@ mod tests {
 
     #[test]
     fn test_add_reference_accumulates_different_references() {
-        let isbn2wiki = ISBN2wiki::new("9782267027006").unwrap();
+        let mut isbn2wiki = ISBN2wiki::new("9782267027006").unwrap();
         let dv = DataValue::String("BookID".to_string());
         isbn2wiki.add_reference("P675", dv.clone(), Reference::prop("P675", "BookID"));
         isbn2wiki.add_reference("P675", dv.clone(), Reference::prop("P8383", "GoodreadsID"));
-        let values = isbn2wiki.values.lock().unwrap();
+        let values = &isbn2wiki.values;
         let refs = values["P675"][&dv].len();
         assert_eq!(
             refs, 2,
@@ -741,7 +712,7 @@ mod tests {
             }))],
         }))
         .unwrap();
-        let isbn2wiki = ISBN2wiki {
+        let mut isbn2wiki = ISBN2wiki {
             existing,
             ..ISBN2wiki::new("84-226-4891-1").unwrap()
         };

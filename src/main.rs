@@ -48,7 +48,7 @@ async fn run_command(args: &[String]) -> Result<()> {
         }
         "isbn" => {
             let item_id = arg(1)?;
-            let isbn2wiki = isbn::ISBN2wiki::new_from_item(item_id)
+            let mut isbn2wiki = isbn::ISBN2wiki::new_from_item(item_id)
                 .await
                 .ok_or_else(|| anyhow!("no ISBN found for {item_id}"))?;
             isbn2wiki.retrieve().await?;
