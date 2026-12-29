@@ -5,6 +5,7 @@ use reqwest::Client;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::LazyLock;
 use std::time::Duration;
+use wikibase_rest_api::StatementRank;
 use wikibase_rest_api::prelude::*;
 use wikimisc::entity_id::ItemId;
 
@@ -158,15 +159,12 @@ impl ISBN2wiki {
         );
 
         if let Some(language) = &book.language {
+            let monolingual = |text: &str| DataValue::Monolingual {
+                label: text.to_string(),
+                language: language.clone(),
+            };
             if !book.title.trim().is_empty() {
-                self.add_reference(
-                    "P1476",
-                    DataValue::Monolingual {
-                        label: book.title.clone(),
-                        language: language.clone(),
-                    },
-                    reference.clone(),
-                );
+                self.add_reference("P1476", monolingual(&book.title), reference.clone());
             }
             if let Some(subtitle) = book
                 .subtitle
@@ -174,14 +172,7 @@ impl ISBN2wiki {
                 .map(str::trim)
                 .filter(|subtitle| !subtitle.is_empty())
             {
-                self.add_reference(
-                    "P1680",
-                    DataValue::Monolingual {
-                        label: subtitle.to_string(),
-                        language: language.clone(),
-                    },
-                    reference.clone(),
-                );
+                self.add_reference("P1680", monolingual(subtitle), reference.clone());
             }
         }
 
@@ -294,19 +285,16 @@ impl ISBN2wiki {
                     }
                 }
 
-                // If more than one statement, remove deprecated
+                // If more than one statement, remove deprecated, and keep only
+                // preferred if there is at least one
                 if statements.len() > 1 {
-                    statements
-                        .retain(|s| *s.rank() != wikibase_rest_api::StatementRank::Deprecated);
-                }
-
-                // If more than one statement, with at least one preferred, keep only preferred
-                if statements.len() > 1
-                    && statements
+                    statements.retain(|s| *s.rank() != StatementRank::Deprecated);
+                    if statements
                         .iter()
-                        .any(|s| *s.rank() == wikibase_rest_api::StatementRank::Preferred)
-                {
-                    statements.retain(|s| *s.rank() == wikibase_rest_api::StatementRank::Preferred);
+                        .any(|s| *s.rank() == StatementRank::Preferred)
+                    {
+                        statements.retain(|s| *s.rank() == StatementRank::Preferred);
+                    }
                 }
 
                 if statements.len() > 1 {
