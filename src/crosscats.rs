@@ -60,15 +60,8 @@ impl CrossCats {
         let results = join_all(futures).await;
 
         // Count how many category results each item appears in.
-        let items: Vec<String> = results
-            .iter()
-            .filter_map(|r| r.as_ref().ok())
-            .flatten()
-            .cloned()
-            .collect();
-
         let mut item_info: BTreeMap<String, ItemInfo> = BTreeMap::new();
-        for item in items.iter() {
+        for item in results.iter().filter_map(|r| r.as_ref().ok()).flatten() {
             item_info.entry(item.to_owned()).or_default().count += 1;
         }
 
@@ -168,13 +161,12 @@ impl CrossCats {
             .run()
             .await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let items = petscan
+        Ok(petscan
             .pages()
             .iter()
             .filter(|page| page.page_namespace == 0) // only main namespace
             .map(|page| page.metadata.wikidata.to_owned())
-            .collect::<Vec<String>>();
-        Ok(items)
+            .collect())
     }
 
     /// Sets `local_page` for items with a non-disambiguation page on `target_wiki`.

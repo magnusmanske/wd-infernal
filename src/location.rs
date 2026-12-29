@@ -91,7 +91,7 @@ impl Location {
             .collect();
         entities.sort();
         entities.dedup();
-        let statements: Vec<_> = entities
+        Ok(entities
             .iter()
             .map(|entity| {
                 Wikidata::inferred_statement(
@@ -100,8 +100,7 @@ impl Location {
                     "Q96623327", // inferred from coordinate location
                 )
             })
-            .collect();
-        Ok(statements)
+            .collect())
     }
 
     /// Runs the nearby-P131 query in whichever form the endpoint supports.

@@ -238,7 +238,6 @@ async fn change_wiki(
         tracing::error!("change_wiki conversion failed: {e}");
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
-    let results = json!(results);
     Ok(Json(results))
 }
 
@@ -391,9 +390,10 @@ async fn country_year_property(
     Path((item, year, property)): Path<(String, i32, String)>,
 ) -> Result<impl IntoResponse, StatusCode> {
     tracing::info!("country_year_property: {item} year={year} prop={property}");
+    let property = property.to_uppercase();
     let mut statements = Location::country_for_location_and_date(&item, year).await?;
     for statement in &mut statements {
-        statement.set_property(&property.to_uppercase());
+        statement.set_property(&property);
     }
     Ok(Json(statements))
 }
